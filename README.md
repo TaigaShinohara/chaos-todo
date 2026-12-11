@@ -1,17 +1,51 @@
-# chaos_todo
+# カオスtodo
 
-A new Flutter project.
+思いついたことをとりあえず放り込み、あとから「つながり」を見ながら整理するための、端末の中だけで動くTODOアプリです。データは端末の中だけに保存されます。
 
-## Getting Started
+## 使い方
 
-This project is a starting point for a Flutter application.
+画面は下のタブで切り替えます。
 
-A few resources to get you started if this is your first Flutter project:
+- **入れる**: 上の欄に思いついたことを入れて Enter で保存します。右端の送信アイコンでも保存できます。マイクボタンで音声入力もできます。
+- **図**: 整理したタスクが、つながりの図として並びます。タスクをタップすると詳しい操作ができます。
+- **ゴール**: 目的（ゴール）を作って、タスクをまとめられます。
 
-- [Learn Flutter](https://docs.flutter.dev/get-started/learn-flutter)
-- [Write your first Flutter app](https://docs.flutter.dev/get-started/codelab)
-- [Flutter learning resources](https://docs.flutter.dev/reference/learning-resources)
+### タスクを整理する（ワークフローに整理）
 
-For help getting started with Flutter development, view the
-[online documentation](https://docs.flutter.dev/), which offers tutorials,
-samples, guidance on mobile development, and a full API reference.
+1. 「入れる」の一覧で「選ぶ」を押し、整理したいタスクを何件か選びます。
+2. 「○件をワークフローに整理」を押すと、「図」に移ります。
+3. 端末AIが使える場合は端末AIが並べ、使えない場合はルールで並べます。並べ方は、提案として表示されます。
+
+提案は次の3通りから選べます。
+
+- **その場所でいい**: 提案どおりに置きます。
+- **直す**: 図の中でタスクを長押しして、置き直します。
+- **今日は置かない**: 今日は置かず、明日また提案されます。
+
+図の中のタスクは、詳細を開いて「置き直す」を選ぶと、次にタップしたタスクにつなぎ直せます。
+
+### 用語
+
+- **ワークフロー**: 整理してつなげたタスクの状態のことです。
+- **図**: ワークフローを見る画面です。
+
+## 端末AIについて
+
+タスクの整理には、端末の中で動くAI（Android は Gemini Nano、iPhone は Apple Intelligence）を使います。使えない端末では、ルールでの並べ方になります。「設定」の「端末AIの詳しい記録と準備」で、状態の確認やモデルの準備ができます。モデルのダウンロードは、この画面からだけ行います。
+
+## 対応環境・表示
+
+- 明るい表示（ライトテーマ）のみに対応しています。ダークモードには未対応です。
+- 文字を大きくしても、なるべく読めるように作っていますが、すべての画面で確認しているわけではありません。
+
+## 開発者向け
+
+Flutter で作られています。
+
+```bash
+flutter pub get
+flutter analyze
+flutter test
+```
+
+ビルドの入口は `build.sh` です。

@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 
 import 'ai_diagnostics.dart';
 import 'engine.dart';
@@ -14,7 +15,8 @@ import 'trees.dart';
 // v1 と同じ静かな単色ベタ＋アクセント1色。赤は使わない。
 const kBg = Color(0xFFFAF6EF);
 const kInk = Color(0xFF33302B);
-const kMuted = Color(0xFF8A8073);
+// 補助文字は白地で4.5:1以上（#6F6558 は約5.3:1）。
+const kMuted = Color(0xFF6F6558);
 const kAccent = Color(0xFF4E6E5D);
 const kCardBg = Color(0xFFEFF3EE);
 const kDoneFill = Color(0xFFB9C4B4);
@@ -310,12 +312,23 @@ class _TreeSectionState extends State<_TreeSection> {
                 ? kAccent
                 : kMuted.withValues(alpha: 0.6);
 
+    // 高さは固定しない（大きい文字でも切れないよう、最低68pxだけ確保する）。
     return Positioned(
       left: 0,
       right: 0,
       top: center.dy - 34,
-      height: 68,
-      child: GestureDetector(
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(minHeight: 68),
+        child: Semantics(
+          button: true,
+          selected: isNext,
+          label: _nodeSemanticsLabel(task,
+              isGhost: isGhost, isDone: isDone, isNext: isNext),
+          customSemanticsActions: {
+            const CustomSemanticsAction(label: '置き直す'): () =>
+                widget.onTapTask(task),
+          },
+          child: GestureDetector(
         behavior: HitTestBehavior.opaque,
         onTap: () {
           if (widget.relinkFromId != null &&
@@ -393,6 +406,8 @@ class _TreeSectionState extends State<_TreeSection> {
           ],
         ),
       ),
+          ),
+        ),
     );
   }
 
@@ -620,7 +635,20 @@ String? placementSourceOf(GraphStore store, TaskNode task) {
   return null;
 }
 
-/// ノードの詳細シート。本文／所属ゴール／理由／生成元／完了／つなぎ直し／
+/// ノードの読み上げ名（色だけに頼らず、状態を言葉で伝える）。
+String _nodeSemanticsLabel(TaskNode task,
+    {required bool isGhost, required bool isDone, required bool isNext}) {
+  final state = isGhost
+      ? '提案'
+      : isDone
+          ? '完了'
+          : isNext
+              ? '次にやること'
+              : '未完了';
+  return '${task.text}、$state';
+}
+
+/// ノードの詳細シート。本文／所属ゴール／理由／生成元／完了／置き直す／
 /// 編集／ワークフローから外す／消す。
 /// 未配置のタスクには完了ボタンと「外す」を出さない。
 Future<String?> showTaskSheet(
@@ -686,7 +714,7 @@ Future<String?> showTaskSheet(
               if (!isUnplaced)
                 TextButton(
                   onPressed: () => Navigator.of(sheetContext).pop('relink'),
-                  child: const Text('つなぎ直し'),
+                  child: const Text('置き直す'),
                 ),
               TextButton(
                 onPressed: () async {
@@ -823,6 +851,20 @@ class TaskStatusChip extends StatelessWidget {
   }
 }
 
+/// 提案の「どこに置くか」を、つなぎ先のタスク名で言う（例:「○○の後ろに置いたよ」）。
+String _placementSentence(GraphStore store, TaskNode task, Proposal proposal) {
+  String nameOf(String id) => store.data.taskById(id)?.text ?? '';
+  if (proposal.after.isNotEmpty) {
+    final prev = nameOf(proposal.after.first);
+    if (prev.isNotEmpty) return '「$prev」の後ろに置いたよ';
+  }
+  if (proposal.before.isNotEmpty) {
+    final next = nameOf(proposal.before.first);
+    if (next.isNotEmpty) return '「$next」の前に置いたよ';
+  }
+  return '「${task.text}」の置き場所を考えたよ';
+}
+
 /// AI提案の確認シート（3択）。
 Future<void> showProposalSheet(
   BuildContext context,
@@ -830,6 +872,7 @@ Future<void> showProposalSheet(
   TaskNode task,
   Proposal proposal, {
   required VoidCallback onFix,
+  VoidCallback? onShowGraph,
 }) {
   return showModalBottomSheet<void>(
     context: context,
@@ -842,7 +885,7 @@ Future<void> showProposalSheet(
           const Text('こう並べてみたよ',
               style: TextStyle(fontSize: 16, color: kMuted)),
           const SizedBox(height: 6),
-          Text('「${task.text}」を ここに置いたよ',
+          Text(_placementSentence(store, task, proposal),
               style: const TextStyle(fontSize: 18, color: kInk)),
           if (proposal.reason.isNotEmpty) ...[
             const SizedBox(height: 6),
@@ -868,6 +911,14 @@ Future<void> showProposalSheet(
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceEvenly,
             children: [
+              if (onShowGraph != null)
+                TextButton(
+                  onPressed: () {
+                    Navigator.of(context).pop();
+                    onShowGraph();
+                  },
+                  child: const Text('図で見る'),
+                ),
               TextButton(
                 onPressed: () {
                   Navigator.of(context).pop();
@@ -880,7 +931,7 @@ Future<void> showProposalSheet(
                   store.rejectProposal(proposal);
                   Navigator.of(context).pop();
                 },
-                child: const Text('まだ置いとく'),
+                child: const Text('今日は置かない'),
               ),
             ],
           ),
@@ -1014,6 +1065,7 @@ class _GraphScreenState extends State<GraphScreen> {
                     ),
                   IconButton(
                     icon: const Icon(Icons.settings_outlined, color: kMuted),
+                    tooltip: '設定',
                     onPressed: () => showAboutChaos(context, store),
                   ),
                 ],
@@ -1036,29 +1088,44 @@ class _GraphScreenState extends State<GraphScreen> {
                         source: s.$1,
                         aiUnavailable: s.$2,
                       ),
+                    if (store.pendingProposals
+                        .any((p) => p.source == 'rule' && p.aiUnavailable))
+                      TextButton(
+                        onPressed: () => showAboutChaos(context, store),
+                        child: const Text('設定で準備する'),
+                      ),
                     TextButton(
                       onPressed: () {
-                        // 確定したら、そのまま「つながりの見直し」へ進む
-                        // （v0.7.0〜。並べた直後に線を眺めて直せるように）。
+                        // 図にとどまる。見直しへは、知らせの中から任意で進む。
                         store.acceptAllProposals();
-                        Navigator.of(context).push(
-                          MaterialPageRoute<void>(
-                            builder: (_) =>
-                                ConnectionReviewScreen(store: store),
-                          ),
-                        );
+                        ScaffoldMessenger.of(context)
+                          ..hideCurrentSnackBar()
+                          ..showSnackBar(
+                            SnackBar(
+                              content: const Text('提案どおり置いたよ'),
+                              action: SnackBarAction(
+                                label: 'つながりを見直す',
+                                onPressed: () => Navigator.of(context).push(
+                                  MaterialPageRoute<void>(
+                                    builder: (_) =>
+                                        ConnectionReviewScreen(store: store),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          );
                       },
                       child: const Text('全部その場所でいい'),
                     ),
                     TextButton(
                       onPressed: () => store.dismissAllProposals(),
-                      child: const Text('全部まだ置いとく'),
+                      child: const Text('全部今日は置かない'),
                     ),
                   ],
                 ),
               ),
             if (_relinkFromId != null)
-              _banner('つなぎ直し中: 次にタップしたノードにつなぎます', () {
+              _banner('置き直し中: 次にタップしたノードにつなぎ直します', () {
                 setState(() => _relinkFromId = null);
               }),
             if (_fixTaskId != null)
@@ -1066,11 +1133,13 @@ class _GraphScreenState extends State<GraphScreen> {
                 setState(() => _fixTaskId = null);
               }),
             Expanded(
-              child: scopeInfo.scope.isEmpty && ghostIds.isEmpty
+              child: !store.loaded
+                  ? const SizedBox.shrink()
+                  : scopeInfo.scope.isEmpty && ghostIds.isEmpty
                   ? Center(
                       child: Text(
                         hasUnplaced
-                            ? '図はまだないよ\n①のリストから選んで整理してね'
+                            ? '図はまだないよ\n「入れる」のリストから選んで整理してね'
                             : 'まだ図はないよ\n入れたものが、ここに並ぶ',
                         textAlign: TextAlign.center,
                         style: const TextStyle(fontSize: 16, color: kMuted),
@@ -1110,7 +1179,7 @@ class _GraphScreenState extends State<GraphScreen> {
               // 「この先」帯は高さを絞り、帯の中でスクロールする
               // （件数が増えても主役の図を圧迫しない）。
               ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 56),
+                constraints: const BoxConstraints(maxHeight: 120),
                 child: SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
                   child: Wrap(
@@ -1444,12 +1513,15 @@ void showAboutChaos(BuildContext context, GraphStore store) {
               '消すときも見本だけが消えて、自分のデータは残ります。',
               style: TextStyle(fontSize: 13.5, color: kMuted),
             ),
-            const SizedBox(height: 20),
-            const Text(
-              'AIの診断',
-              style: TextStyle(fontWeight: FontWeight.w600, color: kInk),
-            ),
-            const SizedBox(height: 4),
+            const SizedBox(height: 16),
+            ExpansionTile(
+              tilePadding: EdgeInsets.zero,
+              childrenPadding: const EdgeInsets.only(bottom: 8),
+              title: const Text(
+                '端末AIの詳しい記録と準備（うまく動かないときに）',
+                style: TextStyle(fontSize: 15, color: kInk),
+              ),
+              children: [
             const Text(
               '最後に「ワークフローに整理」をしたとき、端末AIに何が起きたかの記録です。',
               style: TextStyle(fontSize: 13.5, color: kMuted),
@@ -1477,6 +1549,8 @@ void showAboutChaos(BuildContext context, GraphStore store) {
             ),
             const SizedBox(height: 20),
             const _AiSettingsSection(),
+              ],
+            ),
           ],
           ),
         ),
@@ -1552,6 +1626,7 @@ class GoalScreen extends StatelessWidget {
                 ),
                 IconButton(
                   icon: const Icon(Icons.settings_outlined, color: kMuted),
+                    tooltip: '設定',
                   onPressed: () => showAboutChaos(context, store),
                 ),
               ],
@@ -1838,6 +1913,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
                     ),
                     IconButton(
                       icon: const Icon(Icons.edit_outlined, color: kMuted),
+                      tooltip: '編集',
                       onPressed: () async {
                         final name =
                             await showEditTextDialog(context, goal.name);
@@ -1944,7 +2020,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
       builder: (dialogContext) => AlertDialog(
         title: Text('「${goal.name}」をしまう'),
         content: const Text(
-          'ゴールは消えます。タスクと並びはそのまま図に残ります。',
+          '「しまう」はゴールを削除することです。ゴールに入っていたタスクと並びは、そのまま図に残ります。',
         ),
         actions: [
           TextButton(
@@ -1985,7 +2061,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
             ),
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('まだ置いとく'),
+              child: const Text('今日は置かない'),
             ),
           ],
         ),

@@ -169,7 +169,7 @@ void main() {
       return store;
     }
 
-    test('「まだ置いとく」1回で重複が全部却下され、印が解消する', () {
+    test('「今日は置かない」1回で重複が全部却下され、印が解消する', () {
       final store = dupStore();
       store.rejectProposal(store.pendingProposalFor('a')!);
       expect(store.pendingProposalFor('a'), isNull);
@@ -183,7 +183,7 @@ void main() {
       expect(store.data.taskById('a')!.status, TaskStatus.placed);
     });
 
-    test('「全部まだ置いとく」で全タスクの未確認提案が畳まれる', () {
+    test('「全部今日は置かない」で全タスクの未確認提案が畳まれる', () {
       final store = makeStore();
       store.seedData(GraphData(
         tasks: [
@@ -197,14 +197,14 @@ void main() {
       ));
       store.dismissAllProposals();
       expect(store.pendingProposals, isEmpty);
-      // 1件ずつの「まだ置いとく」と同じく、同日抑制が付く。
+      // 1件ずつの「今日は置かない」と同じく、同日抑制が付く。
       expect(store.data.taskById('a')!.proposalRejectedAt, _now);
       expect(store.data.taskById('b')!.proposalRejectedAt, _now);
     });
   });
 
   group('画面（スクリーンショット再現）', () {
-    testWidgets('重複入りの保存データでも、行タップ→「まだ置いとく」で印が変わる',
+    testWidgets('重複入りの保存データでも、行タップ→「今日は置かない」で印が変わる',
         (tester) async {
       final store = await loadFrom(screenshotJson());
       await tester.pumpWidget(ChaosTodoApp(store: store));
@@ -215,24 +215,24 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('こう並べてみたよ'), findsOneWidget);
 
-      await tester.tap(find.text('まだ置いとく'));
+      await tester.tap(find.text('今日は置かない'));
       await tester.pumpAndSettle();
       expect(store.pendingProposalFor('u2'), isNull);
       // 印は「提案を確認中」ではなく「今日はお休み」になる。
       expect(find.text('今日はお休み'), findsOneWidget);
     });
 
-    testWidgets('図タブの「全部まだ置いとく」で全件の印が解消する', (tester) async {
+    testWidgets('図タブの「全部今日は置かない」で全件の印が解消する', (tester) async {
       final store = await loadFrom(screenshotJson());
       await tester.pumpWidget(ChaosTodoApp(store: store));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('星座'));
+      await tester.tap(find.text('図'));
       await tester.pumpAndSettle();
       expect(find.text('全部その場所でいい'), findsOneWidget);
-      expect(find.text('全部まだ置いとく'), findsOneWidget);
+      expect(find.text('全部今日は置かない'), findsOneWidget);
 
-      await tester.tap(find.text('全部まだ置いとく'));
+      await tester.tap(find.text('全部今日は置かない'));
       await tester.pumpAndSettle();
       expect(store.pendingProposals, isEmpty);
 
@@ -253,10 +253,10 @@ void main() {
       expect(store.pendingProposals, isEmpty);
       await tester.pumpWidget(ChaosTodoApp(store: store));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('星座'));
+      await tester.tap(find.text('図'));
       await tester.pumpAndSettle();
       expect(find.text('全部その場所でいい'), findsNothing);
-      expect(find.text('全部まだ置いとく'), findsNothing);
+      expect(find.text('全部今日は置かない'), findsNothing);
     });
   });
 }
