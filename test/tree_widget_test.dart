@@ -111,6 +111,24 @@ void main() {
     expect(find.text('つながりを見直す'), findsOneWidget);
   });
 
+  testWidgets('深い（縦に長い）ツリーでも行があふれず、文字が残る', (tester) async {
+    await tallView(tester);
+    // 14段の一本道（深さ13）。字下げ30pxのままだと行があふれる。
+    final tasks = [
+      for (var i = 0; i < 14; i++)
+        task('d$i', '深い$i', createdAt: DateTime(2026, 12, 1, i)),
+    ];
+    final edges = [
+      for (var i = 0; i < 13; i++)
+        GraphEdge(id: 'de$i', from: 'd$i', to: 'd${i + 1}'),
+    ];
+    final store = seededStore(GraphData(tasks: tasks, edges: edges));
+    await tester.pumpWidget(wrapGraph(GraphScreen(store: store)));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('深い13'), findsOneWidget);
+  });
+
   testWidgets('見直し: 線を外して「戻す」で元に戻る', (tester) async {
     await tallView(tester);
     final data = fixture();
