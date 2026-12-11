@@ -169,7 +169,7 @@ void main() {
     }
     expect(find.text('こう並べてみたよ'), findsOneWidget);
     expect(find.text('その場所でいい'), findsOneWidget);
-    expect(find.text('まだ置いとく'), findsOneWidget);
+    expect(find.text('今日は置かない'), findsOneWidget);
 
     await tester.tap(find.text('その場所でいい'));
     await tester.pumpAndSettle();
@@ -288,7 +288,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('転出手続きのため'), findsOneWidget);
     expect(find.text('✓ 終わった'), findsOneWidget);
-    expect(find.text('つなぎ直し'), findsOneWidget);
+    expect(find.text('置き直す'), findsOneWidget);
 
     await tester.tap(find.text('✓ 終わった'));
     await tester.pumpAndSettle();
@@ -484,7 +484,7 @@ void main() {
   });
 
   group('再審査の軽（v0.4.1）', () {
-    testWidgets('N1: 今日「まだ置いとく」したタスクは「今日はお休み」で選べない',
+    testWidgets('N1: 今日「今日は置かない」したタスクは「今日はお休み」で選べない',
         (tester) async {
       final data = GraphData(tasks: [
         task('rest', '今日は置いとく分', createdAt: DateTime(2026, 12, 6, 8)),

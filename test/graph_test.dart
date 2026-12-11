@@ -344,7 +344,7 @@ void main() {
       expect(store.pendingProposals, isEmpty);
     });
 
-    test('「まだ置いとく」と同日は出し直さない', () async {
+    test('「今日は置かない」と同日は出し直さない', () async {
       final store = storeWith(GraphData(tasks: [
         task('a', 'A', createdAt: DateTime(2026, 12, 1)),
       ]));
@@ -1149,7 +1149,7 @@ void main() {
       expect(roundTrip.taskById('solo')!.placementSource, 'rule');
     });
 
-    test('N1: 今日「まだ置いとく」したタスクは同日だけ対象外で、翌日には戻る', () {
+    test('N1: 今日「今日は置かない」したタスクは同日だけ対象外で、翌日には戻る', () {
       final data = GraphData(tasks: [
         task('a', 'A', createdAt: DateTime(2026, 12, 5)),
       ]);
