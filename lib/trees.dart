@@ -418,6 +418,33 @@ TreeLayoutResult computeTreeLayout({
   );
 }
 
+/// 画面幅に収まるように、深さ1段あたりの字下げ（px）を決める。
+///
+/// 字下げ 30px のままだと、深いツリーでは行の文字の幅が無くなり、
+/// 行の横幅があふれる（深さ11前後〜）。ノード（左余白・直径・間隔）と
+/// 文字の最小幅 [minLabelWidth] を残せる範囲まで字下げを縮める。
+/// 下限は [minIndent]、上限は [maxIndent]（通常の見た目）。
+double fitTreeIndent({
+  required double screenWidth,
+  required int maxDepth,
+  double maxIndent = 30,
+  double minIndent = 6,
+  double minLabelWidth = 120,
+  double leftPad = 27,
+  double nodeDiameter = 46,
+  double gapAfterNode = 10,
+  double rightGap = 12,
+}) {
+  if (maxDepth <= 0) return maxIndent;
+  final room = screenWidth -
+      leftPad -
+      nodeDiameter -
+      gapAfterNode -
+      rightGap -
+      minLabelWidth;
+  return (room / maxDepth).clamp(minIndent, maxIndent).toDouble();
+}
+
 // ---------------------------------------------------------------------------
 // つながりの見直し（レビュー）用モデル
 // ---------------------------------------------------------------------------

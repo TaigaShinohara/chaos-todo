@@ -168,7 +168,15 @@ class _TreeSectionState extends State<_TreeSection> {
   Widget build(BuildContext context) {
     final data = widget.store.data;
     final tree = widget.tree;
-    final layout = computeTreeLayout(data: data, tree: tree);
+    // 深いツリーが画面幅にあふれないよう、字下げを画面幅に合わせて縮める。
+    final fitted = computeTreeLayout(data: data, tree: tree);
+    final indent = fitTreeIndent(
+      screenWidth: MediaQuery.sizeOf(context).width,
+      maxDepth: fitted.maxDepth,
+    );
+    final layout = indent < 30
+        ? computeTreeLayout(data: data, tree: tree, indent: indent)
+        : fitted;
     _lastPositions = layout.positions;
     _lastCenters = {
       for (final e in layout.positions.entries)
