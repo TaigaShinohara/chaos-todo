@@ -682,6 +682,17 @@ String _nodeSemanticsLabel(TaskNode task,
   return '${task.text}、$state';
 }
 
+/// シートの下端を、端末の手の置き場とキーボードのぶんだけ空ける。
+EdgeInsets _sheetPadding(BuildContext context) {
+  final mq = MediaQuery.of(context);
+  return EdgeInsets.fromLTRB(
+    20,
+    20,
+    20,
+    28 + mq.padding.bottom + mq.viewInsets.bottom,
+  );
+}
+
 /// ノードの詳細シート。本文／所属ゴール／理由／生成元／完了／置き直す／
 /// 編集／ワークフローから外す／消す。
 /// 未配置のタスクには完了ボタンと「外す」を出さない。
@@ -699,7 +710,7 @@ Future<String?> showTaskSheet(
     isScrollControlled: true,
     builder: (sheetContext) => SingleChildScrollView(
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+        padding: _sheetPadding(sheetContext),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -850,8 +861,10 @@ Future<void> showProposalSheet(
 }) {
   return showModalBottomSheet<void>(
     context: context,
-    builder: (context) => Padding(
-      padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
+    isScrollControlled: true,
+    builder: (context) => SingleChildScrollView(
+      child: Padding(
+      padding: _sheetPadding(context),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -896,6 +909,7 @@ Future<void> showProposalSheet(
             Navigator.of(context).pop();
           }),
         ],
+      ),
       ),
     ),
   );
@@ -1100,17 +1114,8 @@ class _GraphScreenState extends State<GraphScreen> {
                         ScaffoldMessenger.of(context)
                           ..hideCurrentSnackBar()
                           ..showSnackBar(
-                            SnackBar(
-                              content: const Text('提案どおり置いたよ'),
-                              action: SnackBarAction(
-                                label: 'つながりを見直す',
-                                onPressed: () => Navigator.of(context).push(
-                                  MaterialPageRoute<void>(
-                                    builder: (_) =>
-                                        ConnectionReviewScreen(store: store),
-                                  ),
-                                ),
-                              ),
+                            const SnackBar(
+                              content: Text('提案どおり置いたよ'),
                             ),
                           );
                       },
@@ -1766,7 +1771,7 @@ class GoalScreen extends StatelessWidget {
               children: [
                 const Expanded(
                   child: Text(
-                    'ゴール',
+                    '道の名前',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w600,
@@ -2272,7 +2277,7 @@ class ConnectionReviewScreen extends StatelessWidget {
           const SizedBox(width: 8),
           Expanded(
             child: Text(
-              isUnconnected ? 'まだつながっていないタスク' : tree.title,
+              isUnconnected ? 'まだつながっていない' : tree.title,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: const TextStyle(

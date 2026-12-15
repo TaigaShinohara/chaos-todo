@@ -1,5 +1,6 @@
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 /// アート方針 0.1 の色と形。性格の説明は docs/ART_DIRECTION.md。
 ///
@@ -69,7 +70,9 @@ ThemeData chaosTheme({String? fontFamily}) {
     ),
     textButtonTheme: TextButtonThemeData(
       style: TextButton.styleFrom(
-        foregroundColor: kAccent,
+        // 静かな操作は墨。糸色は次の玉と強いボタンだけに残す。
+        foregroundColor: kInk,
+        minimumSize: const Size(64, 48),
         textStyle: TextStyle(
           fontFamily: fontFamily,
           fontSize: 15,
@@ -96,8 +99,22 @@ ThemeData chaosTheme({String? fontFamily}) {
         );
       }),
     ),
+    appBarTheme: const AppBarTheme(
+      backgroundColor: kBg,
+      foregroundColor: kInk,
+      systemOverlayStyle: SystemUiOverlayStyle(
+        statusBarColor: Color(0x00000000),
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
+        systemNavigationBarColor: kBg,
+        systemNavigationBarIconBrightness: Brightness.dark,
+      ),
+    ),
     snackBarTheme: const SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
+      backgroundColor: kInk,
+      contentTextStyle: TextStyle(color: kBg, fontSize: 15),
+      actionTextColor: kBg,
     ),
   );
 }

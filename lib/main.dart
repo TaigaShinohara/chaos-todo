@@ -46,8 +46,9 @@ class _ChaosTodoAppState extends State<ChaosTodoApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'カオスtodo',
-      // ダークモードは未対応（darkTheme を置かず、端末の設定によらずライト表示）。
+      // 世界は紙のまま。端末が暗くても、地と文字は反転させない。
       debugShowCheckedModeBanner: widget.showDebugBanner,
+      themeMode: ThemeMode.light,
       theme: chaosTheme(fontFamily: widget.fontFamily),
       home: HomeShell(store: _store),
     );
@@ -111,6 +112,7 @@ class _HomeShellState extends State<HomeShell> {
         ),
       ),
       bottomNavigationBar: NavigationBar(
+        height: 80 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.5),
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
         destinations: const [
@@ -211,7 +213,8 @@ class _CaptureScreenState extends State<CaptureScreen> {
     }
     widget.store.add(text);
     _controller.clear();
-    _focusNode.requestFocus();
+    // 欄に視線を残すと、落ちた紙片と「つないで」がキーボードの下に隠れる。
+    _focusNode.unfocus();
     setState(() => _note = null);
     SemanticsService.sendAnnouncement(
       View.of(context),

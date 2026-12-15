@@ -99,7 +99,7 @@ GraphData graphFixture() {
 
 Widget wrap(Widget child) {
   return MaterialApp(
-    theme: ThemeData(scaffoldBackgroundColor: kBg, useMaterial3: true),
+    theme: chaosTheme(),
     home: Scaffold(body: SafeArea(child: child)),
   );
 }
@@ -130,6 +130,9 @@ void main() {
     expect(store.tasks.single.status, TaskStatus.unplaced);
     expect(find.text('牛乳を買う'), findsOneWidget);
     expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    // 落としたあとは欄から離れる。紙片と「つないで」が次に見える。
+    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isFalse);
+    expect(find.text('つないで'), findsOneWidget);
   });
 
   testWidgets('画面2: 図にノードが出て、未配置は図に出ない（リスト側の担当）',
@@ -618,6 +621,53 @@ void main() {
     await tester.tap(find.text('戻す'));
     await tester.pumpAndSettle();
     expect(store.data.taskById('old')!.status, TaskStatus.placed);
+  });
+
+  testWidgets('端末が暗くても、紙の地と墨の文字のまま', (tester) async {
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    final store = seededStore(GraphData());
+    await tester.pumpWidget(ChaosTodoApp(store: store));
+    await tester.pump();
+
+    final theme = Theme.of(tester.element(find.text('ここに落とす')));
+    expect(theme.brightness, Brightness.light);
+    expect(theme.scaffoldBackgroundColor, kBg);
+    expect(theme.colorScheme.onSurface, kInk);
+  });
+
+  testWidgets('文字を大きくしても、道と提案のシートが切れない', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final data = graphFixture();
+    data.proposals.add(Proposal(
+      id: 'p-big',
+      taskId: 'milk',
+      after: ['call'],
+      reason: '電話のついでに寄れるから',
+      createdAt: _now,
+      source: 'rule',
+    ));
+    final store = seededStore(data);
+    await tester.pumpWidget(MaterialApp(
+      theme: chaosTheme(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: const TextScaler.linear(2)),
+        child: child!,
+      ),
+      home: Scaffold(body: SafeArea(child: GraphScreen(store: store))),
+    ));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    await tester.scrollUntilVisible(find.text('牛乳を買う'), 120);
+    await tester.tap(find.text('牛乳を買う'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('その場所でいい'), findsOneWidget);
+    expect(find.text('今日は置かない'), findsOneWidget);
   });
 
   testWidgets('文字を大きくしても、落とす画面が溢れない', (tester) async {
