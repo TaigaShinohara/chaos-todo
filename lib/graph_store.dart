@@ -898,7 +898,7 @@ class GraphStore extends ChangeNotifier {
     _placeTask(
       task,
       goalId: goalId,
-      after: [if (frontier != null) frontier],
+      after: [?frontier],
       before: const [],
       reason: '「${_data.goalById(goalId)?.name ?? ''}」に入れたよ',
       origin: 'user',

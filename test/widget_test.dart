@@ -1,5 +1,6 @@
 import 'dart:async';
 
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -9,8 +10,8 @@ import 'package:chaos_todo/graph_models.dart';
 import 'package:chaos_todo/graph_screens.dart';
 import 'package:chaos_todo/graph_store.dart';
 import 'package:chaos_todo/main.dart';
-import 'package:chaos_todo/native_bridge.dart';
 import 'package:chaos_todo/on_device_backend.dart';
+import 'package:chaos_todo/theme.dart';
 
 final _now = DateTime(2026, 12, 6, 10, 0);
 
@@ -98,7 +99,7 @@ GraphData graphFixture() {
 
 Widget wrap(Widget child) {
   return MaterialApp(
-    theme: ThemeData(scaffoldBackgroundColor: kBg, useMaterial3: true),
+    theme: chaosTheme(),
     home: Scaffold(body: SafeArea(child: child)),
   );
 }
@@ -118,7 +119,7 @@ void main() {
       matching: find.byType(TextField),
     );
     expect(field, findsOneWidget);
-    expect(find.text('例：明日 牛乳を買う'), findsOneWidget);
+    expect(find.text('ここに落とす'), findsOneWidget);
 
     await tester.enterText(field, '牛乳を買う');
     await tester.testTextInput.receiveAction(TextInputAction.done);
@@ -127,8 +128,11 @@ void main() {
     expect(store.tasks.length, 1);
     expect(store.tasks.single.text, '牛乳を買う');
     expect(store.tasks.single.status, TaskStatus.unplaced);
-    expect(find.text('✓ 牛乳を買う'), findsOneWidget);
+    expect(find.text('牛乳を買う'), findsOneWidget);
     expect(tester.widget<TextField>(field).controller!.text, isEmpty);
+    // 落としたあとは欄から離れる。紙片と「つないで」が次に見える。
+    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isFalse);
+    expect(find.text('つないで'), findsOneWidget);
   });
 
   testWidgets('画面2: 図にノードが出て、未配置は図に出ない（リスト側の担当）',
@@ -268,12 +272,12 @@ void main() {
     // 生成は「選んで整理」からだけ起きる。
     final future = store.organizeTasks({'a'});
     await tester.pump();
-    expect(find.text('AIが並べているよ'), findsOneWidget);
+    expect(find.text('AIがつないでいるよ'), findsOneWidget);
 
     ai.completer.complete(null);
     await future;
     await tester.pumpAndSettle();
-    expect(find.text('AIが並べているよ'), findsNothing);
+    expect(find.text('AIがつないでいるよ'), findsNothing);
     // AIが返せなかった分はルールの提案になり、ラベルもルールになる。
     expect(store.pendingProposals.single.source, 'rule');
     expect(find.text('ルールで並べたよ'), findsWidgets);
@@ -287,10 +291,10 @@ void main() {
     await tester.tap(find.text('市役所に電話').first);
     await tester.pumpAndSettle();
     expect(find.text('転出手続きのため'), findsOneWidget);
-    expect(find.text('✓ 終わった'), findsOneWidget);
+    expect(find.text('終わった'), findsOneWidget);
     expect(find.text('置き直す'), findsOneWidget);
 
-    await tester.tap(find.text('✓ 終わった'));
+    await tester.tap(find.text('終わった'));
     await tester.pumpAndSettle();
     expect(store.data.taskById('call')!.status, TaskStatus.done);
   });
@@ -372,7 +376,7 @@ void main() {
       );
     }
 
-    testWidgets('リストに全タスクと状態チップが出る', (tester) async {
+    testWidgets('落とす画面には、まだ道に入っていない言葉だけが出る', (tester) async {
       final data = graphFixture();
       data.proposals.add(Proposal(
         id: 'p1',
@@ -386,12 +390,11 @@ void main() {
       await tester.pumpWidget(capture(captureScreen(store)));
       await tester.pump();
 
-      // 配置済み・完了・未配置（提案中）が一覧で見える。
-      expect(find.text('市役所に電話'), findsOneWidget);
-      expect(find.text('荷造り開始'), findsOneWidget);
-      expect(find.text('見積もり'), findsOneWidget);
+      // 道に入った言葉は道の画面の担当。ここは落ちている言葉だけ。
+      expect(find.text('市役所に電話'), findsNothing);
+      expect(find.text('荷造り開始'), findsNothing);
+      expect(find.text('見積もり'), findsNothing);
       expect(find.text('牛乳を買う'), findsOneWidget);
-      expect(find.text('ワークフロー'), findsWidgets);
       expect(find.text('提案を確認中'), findsOneWidget);
     });
 
@@ -403,13 +406,13 @@ void main() {
       await tester.pumpWidget(ChaosTodoApp(store: store));
       await tester.pump();
 
-      await tester.tap(find.text('選ぶ'));
+      await tester.tap(find.text('一部だけ'));
       await tester.pump();
       await tester.tap(find.text('牛乳を買う'));
       await tester.pump();
-      expect(find.text('1件をワークフローに整理'), findsOneWidget);
+      expect(find.text('1件をつなぐ'), findsOneWidget);
 
-      await tester.tap(find.text('1件をワークフローに整理'));
+      await tester.tap(find.text('1件をつなぐ'));
       await tester.pumpAndSettle();
 
       // 選んだ牛乳だけに提案が出て、卵には出ない。
@@ -428,8 +431,8 @@ void main() {
       await tester.tap(find.text('牛乳を買う'));
       await tester.pumpAndSettle();
       expect(find.text('編集'), findsOneWidget);
-      expect(find.text('✓ 終わった'), findsNothing);
-      expect(find.text('ワークフローから外す'), findsNothing);
+      expect(find.text('終わった'), findsNothing);
+      expect(find.text('道から外す'), findsNothing);
     });
 
     testWidgets('B-6: 詳細シートからワークフローから外して、戻せる', (tester) async {
@@ -439,12 +442,12 @@ void main() {
 
       await tester.tap(find.text('市役所に電話').first);
       await tester.pumpAndSettle();
-      expect(find.text('ワークフローから外す'), findsOneWidget);
+      expect(find.text('道から外す'), findsOneWidget);
 
-      await tester.tap(find.text('ワークフローから外す'));
+      await tester.tap(find.text('道から外す'));
       await tester.pumpAndSettle();
       expect(store.data.taskById('call')!.status, TaskStatus.unplaced);
-      expect(find.text('ワークフローから外しました'), findsOneWidget);
+      expect(find.text('道から外したよ'), findsOneWidget);
 
       await tester.tap(find.text('戻す'));
       await tester.pumpAndSettle();
@@ -479,7 +482,7 @@ void main() {
       await tester.tap(find.text('子4'));
       await tester.pumpAndSettle();
       // 端のノードの詳細シートが開ける＝到達できる。
-      expect(find.text('✓ 終わった'), findsOneWidget);
+      expect(find.text('終わった'), findsOneWidget);
     });
   });
 
@@ -500,19 +503,19 @@ void main() {
       )));
       await tester.pump();
 
-      // 理由がチップで見える（お休み中／通常の未配置）。
+      // お休みは言葉で見える。ただ落ちている言葉に「未配置」とは書かない。
       expect(find.text('今日はお休み'), findsOneWidget);
-      expect(find.text('未配置'), findsOneWidget);
+      expect(find.text('未配置'), findsNothing);
 
-      await tester.tap(find.text('選ぶ'));
+      await tester.tap(find.text('一部だけ'));
       await tester.pump();
       await tester.tap(find.text('今日は置いとく分'));
       await tester.pump();
       // お休み中はタップしても選べない（整理が黙って空振りしない）。
-      expect(find.text('0件をワークフローに整理'), findsOneWidget);
+      expect(find.text('0件をつなぐ'), findsOneWidget);
       await tester.tap(find.text('選べる分'));
       await tester.pump();
-      expect(find.text('1件をワークフローに整理'), findsOneWidget);
+      expect(find.text('1件をつなぐ'), findsOneWidget);
     });
 
     testWidgets('N6: 入線のない先頭タスクの詳細シートにも生成元が出る',
@@ -532,6 +535,169 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('ルールで並べたよ'), findsOneWidget);
     });
+  });
+
+  testWidgets('つないで、は落ちている言葉を全部渡して道へ移る', (tester) async {
+    final store = seededStore(GraphData(tasks: [
+      task('milk', '牛乳を買う', createdAt: DateTime(2026, 12, 6, 9)),
+      task('egg', '卵を買う', createdAt: DateTime(2026, 12, 6, 9, 30)),
+    ]));
+    await tester.pumpWidget(ChaosTodoApp(store: store));
+    await tester.pump();
+
+    await tester.tap(find.text('つないで'));
+    await tester.pumpAndSettle();
+
+    expect(
+      store.pendingProposals.map((p) => p.taskId).toSet(),
+      {'milk', 'egg'},
+    );
+    final stack = tester.widget<IndexedStack>(find.byType(IndexedStack));
+    expect(stack.index, 1);
+  });
+
+  testWidgets('欄が空のまま落とすと、一文で知らせる', (tester) async {
+    final store = seededStore(GraphData());
+    await tester.pumpWidget(ChaosTodoApp(store: store));
+    await tester.pump();
+
+    await tester.tap(find.descendant(
+      of: find.byType(CaptureScreen),
+      matching: find.byTooltip('落とす'),
+    ));
+    await tester.pump();
+    expect(find.text('言葉を書いてから、落として'), findsOneWidget);
+    expect(store.tasks, isEmpty);
+  });
+
+  testWidgets('道に、名前の提案が出て採用できる', (tester) async {
+    final data = GraphData(
+      tasks: [
+        task('t1', '宿を調べる', createdAt: DateTime(2026, 12, 5, 9)),
+        task('t2', 'パスポート確認', createdAt: DateTime(2026, 12, 5, 10)),
+      ],
+      goalProposal: GoalProposal(
+        id: 'gp1',
+        name: '旅行',
+        taskIds: ['t1', 't2'],
+        reason: '同じ言葉が多かったから',
+        createdAt: _now,
+      ),
+    );
+    final store = seededStore(data);
+    await tester.pumpWidget(wrap(GraphScreen(store: store)));
+    await tester.pump();
+
+    expect(find.text('旅行'), findsOneWidget);
+    await tester.tap(find.text('旅行'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('採用'));
+    await tester.pumpAndSettle();
+    expect(
+      store.data.goals.any((g) => g.status == GoalStatus.adopted),
+      isTrue,
+    );
+  });
+
+  testWidgets('今日より前に終わった言葉は、畳んだ場所から戻せる', (tester) async {
+    final data = GraphData(tasks: [
+      task(
+        'old',
+        '昨日終えた',
+        createdAt: DateTime(2026, 12, 4, 9),
+        status: TaskStatus.done,
+        doneDate: DateTime(2026, 12, 5, 18),
+      ),
+    ]);
+    final store = seededStore(data);
+    await tester.pumpWidget(wrap(GraphScreen(store: store)));
+    await tester.pump();
+
+    expect(find.text('昨日終えた'), findsNothing);
+    await tester.tap(find.text('前に終わった 1'));
+    await tester.pump();
+    await tester.tap(find.text('昨日終えた'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('戻す'));
+    await tester.pumpAndSettle();
+    expect(store.data.taskById('old')!.status, TaskStatus.placed);
+  });
+
+  testWidgets('端末が暗くても、紙の地と墨の文字のまま', (tester) async {
+    tester.platformDispatcher.platformBrightnessTestValue = Brightness.dark;
+    addTearDown(tester.platformDispatcher.clearPlatformBrightnessTestValue);
+    final store = seededStore(GraphData());
+    await tester.pumpWidget(ChaosTodoApp(store: store));
+    await tester.pump();
+
+    final theme = Theme.of(tester.element(find.text('ここに落とす')));
+    expect(theme.brightness, Brightness.light);
+    expect(theme.scaffoldBackgroundColor, kBg);
+    expect(theme.colorScheme.onSurface, kInk);
+  });
+
+  testWidgets('文字を大きくしても、道と提案のシートが切れない', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final data = graphFixture();
+    data.proposals.add(Proposal(
+      id: 'p-big',
+      taskId: 'milk',
+      after: ['call'],
+      reason: '電話のついでに寄れるから',
+      createdAt: _now,
+      source: 'rule',
+    ));
+    final store = seededStore(data);
+    await tester.pumpWidget(MaterialApp(
+      theme: chaosTheme(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: const TextScaler.linear(2)),
+        child: child!,
+      ),
+      home: Scaffold(body: SafeArea(child: GraphScreen(store: store))),
+    ));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+
+    await tester.scrollUntilVisible(find.text('牛乳を買う'), 120);
+    await tester.tap(find.text('牛乳を買う'));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('その場所でいい'), findsOneWidget);
+    expect(find.text('今日は置かない'), findsOneWidget);
+  });
+
+  testWidgets('文字を大きくしても、落とす画面が溢れない', (tester) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final store = seededStore(GraphData(tasks: [
+      task('a', '牛乳を買う', createdAt: DateTime(2026, 12, 6, 9)),
+    ]));
+    await tester.pumpWidget(MaterialApp(
+      theme: chaosTheme(),
+      builder: (context, child) => MediaQuery(
+        data: MediaQuery.of(context)
+            .copyWith(textScaler: const TextScaler.linear(2)),
+        child: child!,
+      ),
+      home: Scaffold(
+        body: SafeArea(
+          child: CaptureScreen(
+            store: store,
+            isActive: true,
+            sharedText: ValueNotifier<String?>(null),
+            onGoToGraph: () {},
+          ),
+        ),
+      ),
+    ));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('つないで'), findsOneWidget);
   });
 
   group('画面2 ゴールデン', () {

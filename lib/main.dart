@@ -1,26 +1,33 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart';
 
 import 'graph_models.dart';
 import 'graph_screens.dart';
 import 'graph_store.dart';
 import 'native_bridge.dart';
-
-// 静かな単色ベタ＋アクセント1色。赤は使わない（全体原則「責めない」）。
-const _bg = Color(0xFFFAF6EF);
-const _ink = Color(0xFF33302B);
-const _muted = Color(0xFF6F6558); // 白地で約5.3:1
-const _accent = Color(0xFF4E6E5D);
-const _cardBg = Color(0xFFEFF3EE);
+import 'theme.dart';
 
 void main() {
   runApp(const ChaosTodoApp());
 }
 
 class ChaosTodoApp extends StatefulWidget {
-  const ChaosTodoApp({super.key, this.store});
+  const ChaosTodoApp({
+    super.key,
+    this.store,
+    this.fontFamily,
+    this.showDebugBanner = true,
+  });
 
   /// テスト用に差し替えられる保存係。
   final GraphStore? store;
+
+  /// 画面写真用。通常は端末の文字を使う。
+  final String? fontFamily;
+
+  /// 画面写真では、開発用の帯を出さない。
+  final bool showDebugBanner;
 
   @override
   State<ChaosTodoApp> createState() => _ChaosTodoAppState();
@@ -39,26 +46,10 @@ class _ChaosTodoAppState extends State<ChaosTodoApp> {
   Widget build(BuildContext context) {
     return MaterialApp(
       title: 'カオスtodo',
-      // ダークモードは未対応（darkTheme を置かず、端末の設定によらずライト表示）。
-      theme: ThemeData(
-        useMaterial3: true,
-        scaffoldBackgroundColor: _bg,
-        colorScheme: ColorScheme.fromSeed(
-          seedColor: _accent,
-          surface: _bg,
-        ),
-        textTheme: const TextTheme(
-          bodyLarge: TextStyle(color: _ink, fontSize: 17),
-          bodyMedium: TextStyle(color: _ink, fontSize: 15),
-        ),
-        navigationBarTheme: const NavigationBarThemeData(
-          backgroundColor: _bg,
-          indicatorColor: _cardBg,
-          labelTextStyle: WidgetStatePropertyAll(
-            TextStyle(fontSize: 12, color: _ink),
-          ),
-        ),
-      ),
+      // 世界は紙のまま。端末が暗くても、地と文字は反転させない。
+      debugShowCheckedModeBanner: widget.showDebugBanner,
+      themeMode: ThemeMode.light,
+      theme: chaosTheme(fontFamily: widget.fontFamily),
       home: HomeShell(store: _store),
     );
   }
@@ -91,7 +82,6 @@ class _HomeShellState extends State<HomeShell> {
       _sharedText.value = text;
       setState(() => _tab = 0);
     });
-    // ウィジェットのタップ（起動済みアプリ）でも①を開く。
     NativeBridge.setOpenCaptureHandler(() {
       if (!mounted) return;
       setState(() => _tab = 0);
@@ -118,28 +108,23 @@ class _HomeShellState extends State<HomeShell> {
               onGoToGraph: () => setState(() => _tab = 1),
             ),
             GraphScreen(store: widget.store),
-            GoalScreen(store: widget.store),
           ],
         ),
       ),
       bottomNavigationBar: NavigationBar(
+        height: 80 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.5),
         selectedIndex: _tab,
         onDestinationSelected: (i) => setState(() => _tab = i),
         destinations: const [
           NavigationDestination(
-            icon: Icon(Icons.edit_note_outlined),
-            selectedIcon: Icon(Icons.edit_note),
-            label: '入れる',
+            icon: Icon(Icons.arrow_downward_outlined),
+            selectedIcon: Icon(Icons.arrow_downward),
+            label: '落とす',
           ),
           NavigationDestination(
-            icon: Icon(Icons.hub_outlined),
-            selectedIcon: Icon(Icons.hub),
-            label: '図',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.flag_outlined),
-            selectedIcon: Icon(Icons.flag),
-            label: 'ゴール',
+            icon: Icon(Icons.timeline_outlined),
+            selectedIcon: Icon(Icons.timeline),
+            label: '道',
           ),
         ],
       ),
@@ -147,10 +132,7 @@ class _HomeShellState extends State<HomeShell> {
   }
 }
 
-// ---------------------------------------------------------------------------
-// ① 入れる＋タスクリスト（v0.4.0〜: 入力欄は上部固定、下半分がタスクリスト）
-// ---------------------------------------------------------------------------
-
+/// 落とす画面。主役は落としどころ。道に入った言葉は、ここには出さない。
 class CaptureScreen extends StatefulWidget {
   const CaptureScreen({
     super.key,
@@ -163,8 +145,6 @@ class CaptureScreen extends StatefulWidget {
   final GraphStore store;
   final bool isActive;
   final ValueNotifier<String?> sharedText;
-
-  /// 整理ボタンを押した後に②図タブへ移るための合図。
   final VoidCallback onGoToGraph;
 
   @override
@@ -175,15 +155,18 @@ class _CaptureScreenState extends State<CaptureScreen> {
   final _controller = TextEditingController();
   final _focusNode = FocusNode();
 
-  /// 選択モードかどうかと、選択中のタスク id（画面ローカルの状態。
-  /// 永続化しない — B-7）。
+  /// 選択モードと、選択中の id。保存しない。
   bool _selecting = false;
   final Set<String> _selected = {};
+
+  /// 空のまま落としたときだけ出す注記。
+  String? _note;
 
   @override
   void initState() {
     super.initState();
     widget.sharedText.addListener(_applySharedText);
+    _controller.addListener(_clearNoteWhenTyping);
     _applySharedText();
   }
 
@@ -200,17 +183,22 @@ class _CaptureScreenState extends State<CaptureScreen> {
   @override
   void dispose() {
     widget.sharedText.removeListener(_applySharedText);
+    _controller.removeListener(_clearNoteWhenTyping);
     _controller.dispose();
     _focusNode.dispose();
     super.dispose();
   }
 
+  void _clearNoteWhenTyping() {
+    if (_note != null && _controller.text.isNotEmpty && mounted) {
+      setState(() => _note = null);
+    }
+  }
+
   void _applySharedText() {
     final text = widget.sharedText.value;
     if (text == null || text.isEmpty) return;
-    // 消費したら合図を消す（再適用で重ならないように）。
     widget.sharedText.value = null;
-    // 下書きがある時は黙って捨てず、後ろに改行で足す。
     final current = _controller.text;
     _controller.text = current.isEmpty ? text : '$current\n$text';
     _controller.selection =
@@ -219,10 +207,20 @@ class _CaptureScreenState extends State<CaptureScreen> {
 
   void _save() {
     final text = _controller.text.trim();
-    if (text.isEmpty) return;
+    if (text.isEmpty) {
+      setState(() => _note = '言葉を書いてから、落として');
+      return;
+    }
     widget.store.add(text);
     _controller.clear();
-    _focusNode.requestFocus();
+    // 欄に視線を残すと、落ちた紙片と「つないで」がキーボードの下に隠れる。
+    _focusNode.unfocus();
+    setState(() => _note = null);
+    SemanticsService.sendAnnouncement(
+      View.of(context),
+      '落としたよ',
+      TextDirection.ltr,
+    );
   }
 
   Future<void> _voice() async {
@@ -230,14 +228,14 @@ class _CaptureScreenState extends State<CaptureScreen> {
     if (!mounted) return;
     switch (outcome.kind) {
       case VoiceOutcomeKind.text:
-        // 認識結果は入力欄に入れるだけ。保存は本人がEnterで確定する。
-        // 下書きがある時は黙って捨てず、末尾に足す。
+        // 認識結果は欄に入れるだけ。紙片になるのは、本人が落としたとき。
         final current = _controller.text;
         if (current.isEmpty) {
           _controller.text = outcome.text;
         } else if (outcome.text.isNotEmpty) {
-          _controller.text =
-              current.endsWith(' ') ? '$current${outcome.text}' : '$current ${outcome.text}';
+          _controller.text = current.endsWith(' ')
+              ? '$current${outcome.text}'
+              : '$current ${outcome.text}';
         }
         _controller.selection =
             TextSelection.collapsed(offset: _controller.text.length);
@@ -245,7 +243,9 @@ class _CaptureScreenState extends State<CaptureScreen> {
       case VoiceOutcomeKind.unavailable:
         ScaffoldMessenger.of(context).showSnackBar(
           const SnackBar(
-            content: Text('音声入力を使えませんでした。マイクと音声認識を許可すると使えます（許可は端末の設定アプリから変えられます）'),
+            content: Text(
+              '音声入力を使えませんでした。マイクと音声認識を許可すると使えます（許可は端末の設定アプリから変えられます）',
+            ),
             duration: Duration(seconds: 6),
           ),
         );
@@ -254,11 +254,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
     }
   }
 
-  // --- 選択と整理 -------------------------------------------------------------
-
-  /// 今日「まだ置いとく」を選んだタスクか。同日は再提案しない約束
-  /// （L5）があるので、選んでも整理が空振りしないよう選択自体から外し、
-  /// 理由はチップで見せる（N1）。
   bool _restingToday(TaskNode task) {
     final r = task.proposalRejectedAt;
     if (r == null) return false;
@@ -274,8 +269,13 @@ class _CaptureScreenState extends State<CaptureScreen> {
   void _enterSelection([String? firstId]) {
     setState(() {
       _selecting = true;
-      if (firstId != null) _selected.add(firstId);
+      if (firstId != null && _canSelectId(firstId)) _selected.add(firstId);
     });
+  }
+
+  bool _canSelectId(String id) {
+    final task = widget.store.data.taskById(id);
+    return task != null && _canSelect(task);
   }
 
   void _exitSelection() {
@@ -292,17 +292,17 @@ class _CaptureScreenState extends State<CaptureScreen> {
     });
   }
 
-  void _organize() {
-    final store = widget.store;
-    if (_selected.isEmpty || store.generating) return;
-    final ids = {..._selected};
+  void _connect(Set<String> ids) {
+    if (ids.isEmpty || widget.store.generating) {
+      setState(() => _note = '今日つなげる言葉は、ないよ');
+      return;
+    }
     _exitSelection();
-    // 生成は選んだ分だけ。生成中表示と提案は②図の画面で見る。
-    store.organizeTasks(ids);
+    widget.store.organizeTasks(ids);
     widget.onGoToGraph();
   }
 
-  void _onRowTap(TaskNode task) {
+  void _onScrapTap(TaskNode task) {
     if (_selecting) {
       _toggleSelected(task);
       return;
@@ -314,7 +314,6 @@ class _CaptureScreenState extends State<CaptureScreen> {
         widget.store,
         task,
         proposal,
-        // 「直す」は図の画面でゴーストをドラッグして行う。
         onFix: widget.onGoToGraph,
         onShowGraph: widget.onGoToGraph,
       );
@@ -325,188 +324,167 @@ class _CaptureScreenState extends State<CaptureScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      children: [
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
+    return ListenableBuilder(
+      listenable: widget.store,
+      builder: (context, _) {
+        final loose = [
+          for (final task in widget.store.tasks)
+            if (task.status == TaskStatus.unplaced) task,
+        ]..sort((a, b) {
+            final c = b.createdAt.compareTo(a.createdAt);
+            return c != 0 ? c : b.id.compareTo(a.id);
+          });
+        final selectable = [
+          for (final task in loose)
+            if (_canSelect(task)) task.id,
+        ];
+        final showBar = widget.store.loaded &&
+            (_selecting || selectable.isNotEmpty);
+
+        return Column(
           children: [
-            IconButton(
-              tooltip: '設定',
-              icon: const Icon(Icons.settings_outlined, color: _muted),
-              onPressed: () => showAboutChaos(context, widget.store),
+            Align(
+              alignment: Alignment.centerRight,
+              child: IconButton(
+                tooltip: '設定',
+                icon: const Icon(Icons.settings_outlined, color: kMuted),
+                onPressed: () => showAboutChaos(context, widget.store),
+              ),
             ),
-          ],
-        ),
-        Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              TextField(
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
+              child: _DropWell(
                 controller: _controller,
                 focusNode: _focusNode,
-                autofocus: true,
-                textInputAction: TextInputAction.done,
-                onSubmitted: (_) => _save(),
-                style: const TextStyle(fontSize: 19, color: _ink),
-                decoration: InputDecoration(
-                  hintText: '例：明日 牛乳を買う',
-                  hintStyle: const TextStyle(color: _muted),
-                  enabledBorder: const UnderlineInputBorder(
-                    borderSide: BorderSide(color: _muted),
-                  ),
-                  focusedBorder: const UnderlineInputBorder(
-                    borderSide: BorderSide(color: _accent, width: 2),
-                  ),
-                  suffixIcon: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      IconButton(
-                        tooltip: '音声で入れる',
-                        icon: const Icon(Icons.mic_none, color: _accent),
-                        onPressed: _voice,
-                      ),
-                      IconButton(
-                        tooltip: '入れる',
-                        icon: const Icon(Icons.send, color: _accent),
-                        onPressed: _save,
-                      ),
-                    ],
+                onDrop: _save,
+                onVoice: _voice,
+              ),
+            ),
+            if (_note != null)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: Text(
+                    _note!,
+                    style: const TextStyle(fontSize: 14, color: kMuted),
                   ),
                 ),
               ),
-              const SizedBox(height: 10),
-              // 固定高さにせず、文字を大きくしたときも切れないよう最低の高さだけ決める。
-              ConstrainedBox(
-                constraints: const BoxConstraints(minHeight: 22),
-                child: ListenableBuilder(
-                  listenable: widget.store,
-                  builder: (context, _) {
-                    final last = widget.store.lastAddedText;
-                    if (last == null) return const SizedBox.shrink();
-                    return Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        '✓ $last',
-                        style: const TextStyle(color: _muted, fontSize: 14),
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                    );
-                  },
+            const SizedBox(height: 12),
+            if (!widget.store.loaded)
+              const Spacer()
+            else if (loose.isEmpty)
+              const Spacer()
+            else
+              Expanded(
+                child: ListView.separated(
+                  padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+                  itemCount: loose.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 8),
+                  itemBuilder: (context, i) => _scrap(loose[i]),
                 ),
               ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 8),
-        const Divider(height: 1, color: Color(0xFFE5DFD2)),
-        // リストの見出し行（「選ぶ」ボタンは選択モードの主導線）。
-        Padding(
-          padding: const EdgeInsets.fromLTRB(20, 6, 12, 2),
-          child: Row(
-            children: [
-              const Expanded(
-                child: Text(
-                  'タスク',
-                  style: TextStyle(
-                    fontSize: 14,
-                    fontWeight: FontWeight.w600,
-                    color: _muted,
-                  ),
-                ),
-              ),
-              if (_selecting)
-                TextButton(
-                  onPressed: _exitSelection,
-                  child: const Text('やめる'),
-                )
-              else
-                FilledButton.tonal(
-                  onPressed: () => _enterSelection(),
-                  child: const Text('選ぶ'),
-                ),
-            ],
-          ),
-        ),
-        Expanded(
-          child: ListenableBuilder(
-            listenable: widget.store,
-            builder: (context, _) => _buildTaskList(context),
-          ),
-        ),
-        if (_selecting) _organizeBar(context),
-      ],
+            if (showBar) _connectBar(selectable.length),
+          ],
+        );
+      },
     );
   }
 
-  Widget _buildTaskList(BuildContext context) {
-    final store = widget.store;
-    // 新しい順。完了したものは下の方に落ち着かせる。
-    final tasks = [...store.tasks]..sort((a, b) {
-        final aDone = a.status == TaskStatus.done ? 1 : 0;
-        final bDone = b.status == TaskStatus.done ? 1 : 0;
-        if (aDone != bDone) return aDone - bDone;
-        final c = b.createdAt.compareTo(a.createdAt);
-        return c != 0 ? c : b.id.compareTo(a.id);
-      });
-    // 読み込み前は空の案内を出さない（起動直後のちらつき防止）。
-    if (!store.loaded) return const SizedBox.shrink();
-    if (tasks.isEmpty) {
-      return const Center(
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: 28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                'はじめての使い方',
-                style: TextStyle(
-                    fontSize: 15, fontWeight: FontWeight.w600, color: _ink),
-              ),
-              SizedBox(height: 8),
-              Text('1. 上の欄に思いついたことを入れて、Enterで保存',
-                  style: TextStyle(fontSize: 14, color: _ink)),
-              Text('2. 「選ぶ」で何件かまとめて「ワークフローに整理」',
-                  style: TextStyle(fontSize: 14, color: _ink)),
-              Text('3. 「図」タブで、つながりを見ながら直せます',
-                  style: TextStyle(fontSize: 14, color: _ink)),
-              SizedBox(height: 16),
-              Text(
-                'まだ何もないよ。思いついたら放り込んでね',
-                textAlign: TextAlign.center,
-                style: TextStyle(fontSize: 13, color: _muted),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-    final list = ListView.builder(
-      padding: const EdgeInsets.only(bottom: 12),
-      itemCount: tasks.length,
-      itemBuilder: (context, i) => _taskRow(context, tasks[i]),
+  Widget _scrap(TaskNode task) {
+    final selected = _selected.contains(task.id);
+    final selectable = _canSelect(task);
+    final hasProposal = widget.store.pendingProposalFor(task.id) != null;
+    final resting = _restingToday(task);
+    final hint = task.dateHint;
+    final label = _scrapLabel(
+      task,
+      selected: _selecting && selected,
+      hasProposal: hasProposal,
+      resting: resting,
     );
-    // まだ何も整理していない間だけ、選ぶ方法を一言添える。
-    final needsHint = !tasks.any((t) => t.status != TaskStatus.unplaced);
-    if (!needsHint) return list;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Padding(
-          padding: EdgeInsets.fromLTRB(20, 0, 20, 6),
-          child: Text(
-            'まだ整理していません。「選ぶ」で何件かまとめて、ワークフローに整理できます。',
-            style: TextStyle(fontSize: 13, color: _muted),
+    return Semantics(
+      button: true,
+      selected: _selecting && selected,
+      label: label,
+      excludeSemantics: true,
+      child: Material(
+        color: selected ? const Color(0xFFDDD4C6) : kCardBg,
+        borderRadius: BorderRadius.circular(kScrapRadius),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(kScrapRadius),
+          onTap: () => _onScrapTap(task),
+          onLongPress: () {
+            if (!_selecting && selectable) _enterSelection(task.id);
+          },
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 48),
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(kScrapRadius),
+              border: Border.all(
+                color: selected ? kAccent : Colors.transparent,
+                width: 2,
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  task.text,
+                  style: const TextStyle(fontSize: 16, height: 1.35, color: kInk),
+                ),
+                if (_selecting && !selectable)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      _unselectableReason(task),
+                      style: const TextStyle(fontSize: 13, color: kMuted),
+                    ),
+                  ),
+                if (hasProposal || resting)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      hasProposal ? '提案を確認中' : '今日はお休み',
+                      style: const TextStyle(fontSize: 13, color: kMuted),
+                    ),
+                  ),
+                if (hint != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 2),
+                    child: Text(
+                      '${hint.month}月${hint.day}日',
+                      style: const TextStyle(fontSize: 13, color: kMuted),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
-        Expanded(child: list),
-      ],
+      ),
     );
   }
 
-  /// 選択モードで選べない行の理由（透明度ではなく文字で伝える）。
+  String _scrapLabel(
+    TaskNode task, {
+    required bool selected,
+    required bool hasProposal,
+    required bool resting,
+  }) {
+    final state = selected
+        ? '選んでいる'
+        : hasProposal
+            ? '提案を確認中'
+            : resting
+                ? '今日はお休み'
+                : 'まだ落ちている';
+    return '${task.text}、$state';
+  }
+
   String _unselectableReason(TaskNode task) {
-    if (task.status != TaskStatus.unplaced) return 'もうワークフローに入っています';
+    if (task.status != TaskStatus.unplaced) return 'もう道に入っています';
     if (widget.store.pendingProposalFor(task.id) != null) {
       return '提案を確認中（先に決めてね）';
     }
@@ -514,110 +492,109 @@ class _CaptureScreenState extends State<CaptureScreen> {
     return '今は選べません';
   }
 
-  Widget _taskRow(BuildContext context, TaskNode task) {
-    final store = widget.store;
-    final selectable = _canSelect(task);
-    final selected = _selected.contains(task.id);
-    final hasProposal = store.pendingProposalFor(task.id) != null;
-    final dimmed = _selecting && !selectable;
-    final hint = task.dateHint;
-    return InkWell(
-      onTap: () => _onRowTap(task),
-      onLongPress: () {
-        if (!_selecting && selectable) _enterSelection(task.id);
-      },
-      child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 9),
-          child: Row(
-            children: [
-              if (_selecting) ...[
-                Icon(
-                  selected
-                      ? Icons.check_circle
-                      : Icons.radio_button_unchecked,
-                  size: 22,
-                  color: selected ? _accent : _muted,
-                ),
-                const SizedBox(width: 10),
-              ],
-              if (!_selecting && task.status != TaskStatus.unplaced)
-                IconButton(
-                  tooltip: task.status == TaskStatus.done ? '戻す' : '終わった',
-                  icon: Icon(
-                    task.status == TaskStatus.done
-                        ? Icons.check_circle
-                        : Icons.radio_button_unchecked,
-                    color: task.status == TaskStatus.done ? _accent : _muted,
-                  ),
-                  onPressed: () => store.toggleDone(task),
-                ),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      task.text,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 15.5,
-                        color:
-                            task.status == TaskStatus.done ? _muted : _ink,
-                      ),
-                    ),
-                    if (dimmed)
-                      Text(
-                        _unselectableReason(task),
-                        style: const TextStyle(fontSize: 12, color: _muted),
-                      ),
-                    if (hint != null)
-                      Text(
-                        '${hint.month}月${hint.day}日',
-                        style: const TextStyle(fontSize: 12, color: _muted),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              TaskStatusChip(
-                task: task,
-                hasProposal: hasProposal,
-                restingToday: _restingToday(task),
-              ),
-            ],
-          ),
-        ),
-    );
-  }
-
-  /// 選択モードの間だけタブバーの上に出る整理バー。
-  Widget _organizeBar(BuildContext context) {
-    final store = widget.store;
+  Widget _connectBar(int selectableCount) {
     final count = _selected.length;
-    final enabled = count > 0 && !store.generating;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 10),
-      decoration: const BoxDecoration(
-        color: _cardBg,
-        border: Border(top: BorderSide(color: Color(0xFFE5DFD2))),
-      ),
+    final enabled = _selecting
+        ? count > 0 && !widget.store.generating
+        : selectableCount > 0 && !widget.store.generating;
+    final label = _selecting ? '$count件をつなぐ' : 'つないで';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
           SizedBox(
             width: double.infinity,
             child: FilledButton(
-              onPressed: enabled ? _organize : null,
-              child: Text('$count件をワークフローに整理'),
+              onPressed: enabled
+                  ? () {
+                      if (_selecting) {
+                        _connect({..._selected});
+                      } else {
+                        final ids = <String>{
+                          for (final task in widget.store.tasks)
+                            if (_canSelect(task)) task.id,
+                        };
+                        _connect(ids);
+                      }
+                    }
+                  : null,
+              child: Text(label),
             ),
           ),
-          const SizedBox(height: 4),
-          const Text(
-            '端末AIがあれば使い、なければルールで並べます',
-            style: TextStyle(fontSize: 12, color: _muted),
+          TextButton(
+            onPressed: _selecting ? _exitSelection : () => _enterSelection(),
+            child: Text(_selecting ? 'やめる' : '一部だけ'),
           ),
         ],
+      ),
+    );
+  }
+}
+
+class _DropWell extends StatelessWidget {
+  const _DropWell({
+    required this.controller,
+    required this.focusNode,
+    required this.onDrop,
+    required this.onVoice,
+  });
+
+  final TextEditingController controller;
+  final FocusNode focusNode;
+  final VoidCallback onDrop;
+  final VoidCallback onVoice;
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 168),
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: kCardBg,
+          borderRadius: BorderRadius.circular(kWellRadius),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(8, 8, 8, 4),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              TextField(
+                controller: controller,
+                focusNode: focusNode,
+                autofocus: true,
+                minLines: 2,
+                maxLines: 6,
+                textInputAction: TextInputAction.done,
+                onSubmitted: (_) => onDrop(),
+                style: const TextStyle(fontSize: 22, height: 1.35, color: kInk),
+                decoration: const InputDecoration(
+                  hintText: 'ここに落とす',
+                  hintStyle: TextStyle(color: kMuted, fontSize: 22),
+                  border: InputBorder.none,
+                  enabledBorder: InputBorder.none,
+                  focusedBorder: InputBorder.none,
+                  contentPadding: EdgeInsets.fromLTRB(12, 12, 12, 0),
+                ),
+              ),
+              Row(
+                children: [
+                  IconButton(
+                    tooltip: '音声で入れる',
+                    icon: const Icon(Icons.mic_none),
+                    onPressed: onVoice,
+                  ),
+                  const Spacer(),
+                  IconButton(
+                    tooltip: '落とす',
+                    icon: const Icon(Icons.arrow_downward),
+                    onPressed: onDrop,
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

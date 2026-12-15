@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -7,6 +8,7 @@ import 'package:chaos_todo/graph_models.dart';
 import 'package:chaos_todo/graph_screens.dart';
 import 'package:chaos_todo/graph_store.dart';
 import 'package:chaos_todo/on_device_backend.dart';
+import 'package:chaos_todo/theme.dart';
 
 final _now = DateTime(2026, 12, 6, 10, 0);
 
@@ -75,7 +77,7 @@ GraphStore seededStore(GraphData data) {
 
 Widget wrapGraph(Widget child) {
   return MaterialApp(
-    theme: ThemeData(scaffoldBackgroundColor: kBg, useMaterial3: true),
+    theme: chaosTheme(),
     home: Scaffold(body: SafeArea(child: child)),
   );
 }
@@ -104,8 +106,8 @@ void main() {
     // ゴールなしツリー（根のタスクが見出しにもノードにも出る）。
     expect(find.text('買い物リスト'), findsWidgets);
     expect(find.text('買い物に行く'), findsOneWidget);
-    // 未接続グループの見出しとタスク。
-    expect(find.text('まだつながっていないタスク'), findsOneWidget);
+    // 線のない言葉は、見出しの丸印なしで玉として出る。
+    expect(find.text('まだつながっていないタスク'), findsNothing);
     expect(find.text('掃除する'), findsOneWidget);
     // 見直しへの入口。
     expect(find.text('つながりを見直す'), findsOneWidget);
@@ -134,7 +136,7 @@ void main() {
     final data = fixture();
     final store = seededStore(data);
     await tester.pumpWidget(MaterialApp(
-      theme: ThemeData(scaffoldBackgroundColor: kBg, useMaterial3: true),
+      theme: chaosTheme(),
       home: ConnectionReviewScreen(store: store),
     ));
     await tester.pumpAndSettle();
@@ -142,7 +144,7 @@ void main() {
     expect(find.text('ゴール：引っ越し → 見積もり'), findsOneWidget);
     expect(find.text('見積もり → 市役所に電話'), findsOneWidget);
     expect(find.text('買い物リスト → 買い物に行く'), findsOneWidget);
-    expect(find.text('まだつながっていないタスク'), findsOneWidget);
+    expect(find.text('まだつながっていない'), findsOneWidget);
 
     final before = data.edges.length;
     // 先頭のつながり（ゴール→見積もり）の「外す」。
@@ -162,7 +164,7 @@ void main() {
     final data = fixture();
     final store = seededStore(data);
     await tester.pumpWidget(MaterialApp(
-      theme: ThemeData(scaffoldBackgroundColor: kBg, useMaterial3: true),
+      theme: chaosTheme(),
       home: ConnectionReviewScreen(store: store),
     ));
     await tester.pumpAndSettle();
@@ -189,7 +191,7 @@ void main() {
     final data = fixture();
     final store = seededStore(data);
     await tester.pumpWidget(MaterialApp(
-      theme: ThemeData(scaffoldBackgroundColor: kBg, useMaterial3: true),
+      theme: chaosTheme(),
       home: ConnectionReviewScreen(store: store),
     ));
     await tester.pumpAndSettle();
@@ -225,7 +227,7 @@ void main() {
       await setSize(tester);
       final store = seededStore(fixture());
       await tester.pumpWidget(MaterialApp(
-        theme: ThemeData(scaffoldBackgroundColor: kBg, useMaterial3: true),
+        theme: chaosTheme(),
         home: ConnectionReviewScreen(store: store),
       ));
       await tester.pumpAndSettle();
