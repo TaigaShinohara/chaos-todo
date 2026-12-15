@@ -10,7 +10,6 @@ import 'package:chaos_todo/graph_store.dart';
 import 'package:chaos_todo/layout.dart';
 import 'package:chaos_todo/migration.dart';
 import 'package:chaos_todo/models.dart';
-import 'package:chaos_todo/native_bridge.dart';
 import 'package:chaos_todo/on_device_backend.dart';
 
 final _now = DateTime(2026, 12, 6, 10, 0);

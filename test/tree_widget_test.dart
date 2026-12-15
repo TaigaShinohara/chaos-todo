@@ -1,3 +1,4 @@
+// ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -104,8 +105,8 @@ void main() {
     // ゴールなしツリー（根のタスクが見出しにもノードにも出る）。
     expect(find.text('買い物リスト'), findsWidgets);
     expect(find.text('買い物に行く'), findsOneWidget);
-    // 未接続グループの見出しとタスク。
-    expect(find.text('まだつながっていないタスク'), findsOneWidget);
+    // 線のない言葉は、見出しの丸印なしで玉として出る。
+    expect(find.text('まだつながっていないタスク'), findsNothing);
     expect(find.text('掃除する'), findsOneWidget);
     // 見直しへの入口。
     expect(find.text('つながりを見直す'), findsOneWidget);

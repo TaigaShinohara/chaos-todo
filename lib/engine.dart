@@ -288,8 +288,8 @@ class RuleBasedEngine implements PlacementEngine {
     for (final task in targets) {
       final goalId = _matchGoal(data, task);
       final after = <String>[
-        if (previous != null) previous,
-        if (previous == null && frontier != null) frontier,
+        ?previous,
+        if (previous == null) ?frontier,
       ];
       final reason = goalId != null
           ? '「${data.goalById(goalId)!.name}」に合いそうだから'

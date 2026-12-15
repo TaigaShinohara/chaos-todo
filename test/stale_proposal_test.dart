@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:ui';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -7,7 +8,6 @@ import 'package:chaos_todo/engine.dart';
 import 'package:chaos_todo/graph_models.dart';
 import 'package:chaos_todo/graph_store.dart';
 import 'package:chaos_todo/main.dart';
-import 'package:chaos_todo/native_bridge.dart';
 import 'package:chaos_todo/on_device_backend.dart';
 
 /// v0.5.1 回帰: 「印が提案を確認中にしかならない」事故（FIX_v0.5.1）。
@@ -206,6 +206,10 @@ void main() {
   group('画面（スクリーンショット再現）', () {
     testWidgets('重複入りの保存データでも、行タップ→「今日は置かない」で印が変わる',
         (tester) async {
+      tester.view.physicalSize = const Size(800, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
       final store = await loadFrom(screenshotJson());
       await tester.pumpWidget(ChaosTodoApp(store: store));
       await tester.pumpAndSettle();
@@ -227,7 +231,7 @@ void main() {
       await tester.pumpWidget(ChaosTodoApp(store: store));
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('図'));
+      await tester.tap(find.text('道'));
       await tester.pumpAndSettle();
       expect(find.text('全部その場所でいい'), findsOneWidget);
       expect(find.text('全部今日は置かない'), findsOneWidget);
@@ -236,7 +240,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(store.pendingProposals, isEmpty);
 
-      await tester.tap(find.text('入れる'));
+      await tester.tap(find.text('落とす'));
       await tester.pumpAndSettle();
       expect(find.text('提案を確認中'), findsNothing);
       expect(find.text('今日はお休み'), findsWidgets);
@@ -253,7 +257,7 @@ void main() {
       expect(store.pendingProposals, isEmpty);
       await tester.pumpWidget(ChaosTodoApp(store: store));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('図'));
+      await tester.tap(find.text('道'));
       await tester.pumpAndSettle();
       expect(find.text('全部その場所でいい'), findsNothing);
       expect(find.text('全部今日は置かない'), findsNothing);
