@@ -9,6 +9,15 @@ import 'models.dart';
 /// - 「○日間」「○日後」「○日目」は期間・相対表現なので判定しない
 /// - 曜日だけの指定は判定しない（null を返す）
 /// どれにも当たらなければ null（＝受け箱に残る）。
+String? dateWord(String text) {
+  final md = RegExp(r'(\d{1,2})月(\d{1,2})日(?![間後目])').firstMatch(text);
+  if (md != null) return md.group(0);
+  for (final word in ['明後日','明日','今日']) {
+    if (text.contains(word)) return word;
+  }
+  return RegExp(r'(\d{1,2})日(?![間後目])').firstMatch(text)?.group(0);
+}
+
 DateTime? parseDateWord(String text, DateTime now) {
   final today = dateOnly(now);
 

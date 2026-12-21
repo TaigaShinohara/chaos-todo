@@ -52,6 +52,49 @@ class _ChaosTodoAppState extends State<ChaosTodoApp> {
       debugShowCheckedModeBanner: widget.showDebugBanner,
       themeMode: ThemeMode.light,
       theme: chaosTheme(fontFamily: widget.fontFamily),
+      builder: (context, child) => ListenableBuilder(
+        listenable: _store,
+        builder: (context, _) => Material(
+          child: Column(
+            children: [
+              if (_store.readFailed || _store.writeFailed)
+                SafeArea(
+                  bottom: false,
+                  child: Semantics(
+                    liveRegion: true,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              _store.readFailed
+                                  ? '記録を読み込めません。元のデータは上書きしません。'
+                                  : '変更が未保存です。閉じる前にもう一度保存してください。',
+                            ),
+                          ),
+                          TextButton(
+                            onPressed: () async {
+                              if (_store.readFailed) {
+                                await _store.load();
+                              } else {
+                                await _store.retrySave();
+                              }
+                            },
+                            child: Text(_store.readFailed ? '再読込' : '再保存'),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              Expanded(
+                child: AbsorbPointer(absorbing: _store.readFailed, child: child),
+              ),
+            ],
+          ),
+        ),
+      ),
       home: HomeShell(store: _store),
     );
   }
@@ -80,7 +123,7 @@ class _HomeShellState extends State<HomeShell> {
 
   void _refreshDate() {
     _watchDate();
-    setState(() {});
+    widget.store.refreshDate();
   }
 
   void _switchTab(int index) {
@@ -234,8 +277,44 @@ class _CaptureScreenState extends State<CaptureScreen> {
 
   final _scroll = ScrollController();
 
-  Future<void> _save({bool keepTyping = false}) async {
+  final _outbox = <({String draft, List<String> texts, bool memo, DateTime sent})>[];
+  bool _saving = false;
+  bool _paused = false;
+
+  Future<void> _flush() async {
+    if (_saving) return;
+    setState(() {
+      _saving = true;
+      _paused = false;
+    });
+    while (_outbox.isNotEmpty) {
+      final item = _outbox.first;
+      final saved = await widget.store.capture(
+        item.texts,
+        memo: item.memo,
+        sent: item.sent,
+      );
+      if (!mounted) return;
+      if (!saved) {
+        setState(() {
+          _paused = true;
+          _saving = false;
+        });
+        return;
+      }
+      setState(() => _outbox.removeAt(0));
+      SemanticsService.sendAnnouncement(
+        View.of(context),
+        item.memo ? 'メモに残しました' : '${item.texts.length}件落としたよ',
+        TextDirection.ltr,
+      );
+    }
+    setState(() => _saving = false);
+  }
+
+  Future<void> _save({bool keepTyping = false, bool memo = false}) async {
     if (!widget.store.loaded) return;
+    final draft = _controller.text;
     final text = _controller.text.trim();
     if (text.isEmpty) {
       setState(() => _note = '言葉を書いてから、落として');
@@ -270,20 +349,23 @@ class _CaptureScreenState extends State<CaptureScreen> {
       if (!mounted || choice == null || _controller.text.trim() != text) return;
       split = choice;
     }
-    widget.store.addBatch(split ? lines : [text]);
-    _controller.clear();
-    if (keepTyping) {
+    setState(() {
+      _outbox.add((
+        draft: draft,
+        sent: widget.store.now(),
+        texts: split ? lines : [text],
+        memo: memo,
+      ));
+      _controller.clear();
+      _note = null;
+    });
+    if (!_paused) unawaited(_flush());
+    if (keepTyping && widget.isActive) {
       _focusNode.requestFocus();
     } else {
       _focusNode.unfocus();
     }
     if (_scroll.hasClients) _scroll.jumpTo(0);
-    setState(() => _note = null);
-    SemanticsService.sendAnnouncement(
-      View.of(context),
-      split ? '${lines.length}件落としたよ' : '落としたよ',
-      TextDirection.ltr,
-    );
   }
 
   Future<void> _voice() async {
@@ -325,7 +407,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
   }
 
   bool _canSelect(TaskNode task) =>
-      task.status == TaskStatus.unplaced &&
+      !task.memo && task.status == TaskStatus.unplaced &&
       widget.store.pendingProposalFor(task.id) == null &&
       !_restingToday(task);
 
@@ -394,11 +476,12 @@ class _CaptureScreenState extends State<CaptureScreen> {
         final loose =
             [
               for (final task in widget.store.tasks)
-                if (task.status == TaskStatus.unplaced) task,
+                if (!task.memo && task.status == TaskStatus.unplaced) task,
             ]..sort((a, b) {
               final c = b.createdAt.compareTo(a.createdAt);
               return c != 0 ? c : b.id.compareTo(a.id);
             });
+        final memos = widget.store.tasks.where((t) => t.memo).toList().reversed.toList();
         final selectable = [
           for (final task in loose)
             if (_canSelect(task)) task.id,
@@ -443,11 +526,39 @@ class _CaptureScreenState extends State<CaptureScreen> {
                         child: _DropWell(
                           controller: _controller,
                           focusNode: _focusNode,
+                          onMemo: () => _save(memo: true),
                           onDrop: () => _save(),
                           onEnter: () => _save(keepTyping: true),
                           onVoice: _voice,
                         ),
                       ),
+                      if (_outbox.isNotEmpty)
+                        Semantics(
+                          liveRegion: true,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 6,
+                            ),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                if (_saving)
+                                  const LinearProgressIndicator(semanticsLabel: '保存中'),
+                                Text(_paused ? '未保存です。閉じる前にもう一度保存してください。' : '保存中…'),
+                                for (final item in _outbox)
+                                  SelectableText(
+                                    '${item.memo ? "メモ" : "言葉"} · ${item.draft}',
+                                  ),
+                                if (_paused)
+                                  FilledButton(
+                                    onPressed: _flush,
+                                    child: const Text('もう一度保存'),
+                                  ),
+                              ],
+                            ),
+                          ),
+                        ),
                       if (_note != null)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
@@ -460,7 +571,10 @@ class _CaptureScreenState extends State<CaptureScreen> {
                           ),
                         ),
                       const SizedBox(height: 12),
-                      if (widget.store.loaded && loose.isEmpty)
+                      if (widget.store.loaded &&
+                          loose.isEmpty &&
+                          memos.isEmpty &&
+                          _outbox.isEmpty)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
                           child: widget.store.tasks.isEmpty
@@ -493,21 +607,47 @@ class _CaptureScreenState extends State<CaptureScreen> {
                                   label: const Text('道の続きを見る'),
                                 ),
                         ),
-                      if (loose.isNotEmpty)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
-                          child: Align(
-                            alignment: Alignment.centerLeft,
-                            child: Text(
-                              _selecting ? 'つなぎたい言葉を選ぶ' : '落とした言葉  ${loose.length}',
-                              style: const TextStyle(color: kMuted, fontSize: 14),
-                            ),
-                          ),
-                        ),
                       if (compact && showBar) _connectBar(selectable.length),
                     ],
                   ),
                 ),
+                if (memos.isNotEmpty && !_selecting)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      child: ExpansionTile(
+                        initiallyExpanded: loose.isEmpty,
+                        leading: const Icon(Icons.bookmark_outline),
+                        title: Text('残しておくメモ  ${memos.length}'),
+                        subtitle: const Text('整理や一歩の候補に含めません'),
+                        children: [
+                          for (final task in memos)
+                            ListTile(
+                              title: Text(task.text),
+                              onTap: () => _onScrapTap(task),
+                              trailing: IconButton(
+                                tooltip: '整理する言葉に戻す',
+                                icon: const Icon(Icons.unarchive_outlined),
+                                onPressed: () => widget.store.setMemo(task, false),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ),
+                  ),
+                if (loose.isNotEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          _selecting ? 'つなぎたい言葉を選ぶ' : '落とした言葉  ${loose.length}',
+                          style: const TextStyle(color: kMuted, fontSize: 14),
+                        ),
+                      ),
+                    ),
+                  ),
                 SliverPadding(
                   padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
                   sliver: SliverList.separated(
@@ -678,6 +818,7 @@ class _DropWell extends StatelessWidget {
     required this.focusNode,
     required this.onDrop,
     required this.onEnter,
+    required this.onMemo,
     required this.onVoice,
   });
 
@@ -685,6 +826,7 @@ class _DropWell extends StatelessWidget {
   final FocusNode focusNode;
   final VoidCallback onDrop;
   final VoidCallback onEnter;
+  final VoidCallback onMemo;
   final VoidCallback onVoice;
 
   @override
@@ -727,13 +869,16 @@ class _DropWell extends StatelessWidget {
                     icon: const Icon(Icons.mic_none),
                     onPressed: onVoice,
                   ),
-                  const Expanded(
-                    child: Text(
-                      'Enterで続けて入力',
-                      textAlign: TextAlign.center,
-                      style: TextStyle(fontSize: 13, color: kMuted),
+                  Flexible(
+                    child: TextButton(
+                      style: TextButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 4),
+                      ),
+                      onPressed: onMemo,
+                      child: const Text('メモに残す', textAlign: TextAlign.center),
                     ),
                   ),
+                  const Spacer(),
                   IconButton.filled(
                     style: IconButton.styleFrom(
                       backgroundColor: kAccent,
@@ -745,6 +890,7 @@ class _DropWell extends StatelessWidget {
                   ),
                 ],
               ),
+              const Text('Enterで続けて入力', style: TextStyle(fontSize: 13, color: kMuted)),
             ],
           ),
         ),
@@ -754,6 +900,7 @@ class _DropWell extends StatelessWidget {
 }
 
 /// 初回だけ、絡まった糸が一本の道になる様子を描く。
+
 class _ThreadSketch extends CustomPainter {
   const _ThreadSketch();
 

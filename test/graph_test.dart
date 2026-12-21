@@ -243,7 +243,7 @@ void main() {
   });
 
   group('ルールベースエンジン', () {
-    test('日付順→作成順に並び、鎖状につながる', () async {
+    test('日付順→作成順は表示順に限定し、依存関係を作らない', () async {
       final data = GraphData(tasks: [
         task('n1', '日付なし1', createdAt: DateTime(2026, 12, 1, 9)),
         task('d2', '12月8日の件', createdAt: DateTime(2026, 12, 1, 8), dateHint: DateTime(2026, 12, 8)),
@@ -252,10 +252,10 @@ void main() {
       final out = await const RuleBasedEngine().generate(data, _now);
       expect(out!.placements.map((p) => p.taskId).toList(), ['d1', 'd2', 'n1']);
       expect(out.placements[0].after, isEmpty);
-      expect(out.placements[1].after, ['d1']);
-      expect(out.placements[2].after, ['d2']);
-      expect(out.placements[0].reason, '日付から置いたよ');
-      expect(out.placements[2].reason, '入れた順に置いたよ');
+      expect(out.placements[1].after, isEmpty);
+      expect(out.placements[2].after, isEmpty);
+      expect(out.placements[0].reason, '日付に合わせて候補に出します');
+      expect(out.placements[2].reason, '好きな順で始められます');
     });
 
     test('ゴール名のキーワードで結びつく', () async {
@@ -327,7 +327,7 @@ void main() {
   });
 
   group('提案のライフサイクル', () {
-    test('採用すると配置と線が確定する', () async {
+    test('採用した独立タスクを既存の末尾に連結しない', () async {
       final store = storeWith(GraphData(tasks: [
         task('a', 'A', createdAt: DateTime(2026, 12, 1), status: TaskStatus.placed),
         task('b', 'B', createdAt: DateTime(2026, 12, 2)),
@@ -338,7 +338,7 @@ void main() {
       expect(store.data.taskById('b')!.status, TaskStatus.placed);
       expect(
         store.data.edges.any((e) => e.from == 'a' && e.to == 'b'),
-        isTrue,
+        isFalse,
       );
       expect(store.pendingProposals, isEmpty);
     });
@@ -826,7 +826,7 @@ void main() {
       expect(store.data.taskById('a')!.status, TaskStatus.placed);
     });
 
-    test('M9: graph キーが壊れていたら退避し、旧キーから移行し直せる', () async {
+    test('M9: 現行キーの読取失敗時は旧キーで上書きせず停止する', () async {
       final legacyJson = jsonEncode([
         TodoItem(
           id: 'x',
@@ -840,10 +840,12 @@ void main() {
       });
       final store = GraphStore(clock: () => _now, aiEngine: NullAiEngine());
       await store.load();
-      expect(store.tasks.single.text, '復旧したいタスク');
+      expect(store.readFailed, isTrue);
+      expect(store.loaded, isFalse);
+      expect(await store.capture(['新規']), isFalse);
       final prefs = await SharedPreferences.getInstance();
-      expect(prefs.getString(GraphStore.corruptBackupKey), isNotNull);
-      expect(prefs.getString(GraphStore.graphKey), contains('復旧したいタスク'));
+      expect(prefs.getString(GraphStore.graphKey), '{"tasks": [壊れたJSON');
+      expect(prefs.getString(GraphStore.legacyKey),legacyJson);
     });
 
     test('L6: 起動時に古い終了済み提案だけが掃除される', () async {

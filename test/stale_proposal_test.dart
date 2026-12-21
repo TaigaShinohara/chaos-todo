@@ -233,7 +233,7 @@ void main() {
 
       await tester.tap(find.text('道'));
       await tester.pumpAndSettle();
-      expect(find.text('全部その場所でいい'), findsOneWidget);
+      expect(find.textContaining('件を道に置く'), findsOneWidget);
       expect(find.text('全部今日は置かない'), findsOneWidget);
 
       await tester.tap(find.text('全部今日は置かない'));
@@ -259,7 +259,7 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('道'));
       await tester.pumpAndSettle();
-      expect(find.text('全部その場所でいい'), findsNothing);
+      expect(find.textContaining('件を道に置く'), findsNothing);
       expect(find.text('全部今日は置かない'), findsNothing);
     });
   });

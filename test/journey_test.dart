@@ -99,7 +99,7 @@ void main() {
     store.toggleDone(store.data.taskById('dummy_t4')!);
     await tester.pumpAndSettle();
     expect(find.textContaining('別の一歩'), findsOneWidget);
-    await tester.tap(find.text('道の名前'));
+    await tester.tap(find.text('歩みと道の名前'));
     await tester.pumpAndSettle();
     expect(find.text('8件のうち2件完了'), findsOneWidget);
     expect(find.textContaining('これまでに2件'), findsOneWidget);
@@ -127,7 +127,10 @@ void main() {
     await tester.pumpWidget(wrap(GraphScreen(store: store)));
     expect(step, findsNothing);
     expect(find.textContaining('仮置き'), findsOneWidget);
-    await tester.tap(find.text('全部今日は置かない'));
+    expect(find.text('全部今日は置かない'), findsNothing);
+    await tester.tap(find.text('確認・置き直し'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('今日は置かない'));
     await tester.pumpAndSettle();
     expect(step, findsOneWidget);
     expect(find.text('暮らし'), findsOneWidget);
@@ -212,7 +215,7 @@ void main() {
     await tester.tap(find.text('つないで'));
     await tester.pumpAndSettle();
     for (final n in [2, 1]) {
-      await tester.tap(find.text('仮置き$n件をひとつずつ見る'));
+      await tester.tap(find.text(n==1?'確認・置き直し':'ひとつずつ見る'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('その場所でいい'));
       await tester.pumpAndSettle();

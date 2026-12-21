@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -33,9 +34,6 @@ class GraphStore extends ChangeNotifier {
   static const graphKey = 'chaos_todo_graph_v2';
   static const legacyKey = 'chaos_todo_items_v1';
 
-  /// graph キーの JSON が壊れていた時に、元の文字列を退避するキー。
-  static const corruptBackupKey = 'chaos_todo_graph_v2_corrupt';
-
   final DateTime Function() _clock;
   final PlacementEngine _aiEngine;
   final PlacementEngine _ruleEngine;
@@ -60,13 +58,27 @@ class GraphStore extends ChangeNotifier {
   /// （その間は「準備中」を不確定表示にする。中-3）。
   double? get downloadProgress => _downloadProgress;
 
-  /// 端末AIの生成待ちをやめる（中-3）。バックエンド側の待ちを打ち切り、
-  /// 生成は null 扱いになってルールベースへ進む。
+  Completer<void>? _stop;
+  Set<String> _skippedIds = {};
+  int get skipped => _data.tasks
+      .where(
+        (t) =>
+            _skippedIds.contains(t.id) &&
+            t.status == TaskStatus.unplaced &&
+            !t.memo &&
+            pendingProposalFor(t.id) == null,
+      )
+      .length;
+
+  /// 状態確認・生成・ルールのどこにいても、その回の結果を破棄する。
   void cancelGeneration() {
-    if (!_generating) return;
+    if (!_generating || _stop == null || _stop!.isCompleted) return;
+    _stop!.complete();
     final engine = _aiEngine;
     if (engine is OnDeviceAiEngine) engine.cancelPending();
   }
+
+  void refreshDate() => notifyListeners();
 
   /// 直近の状態確認で「この端末では端末AIが使えない」と分かったか。
   /// ルール生成のラベルに添える正直な一言の出し分けに使う。
@@ -84,42 +96,42 @@ class GraphStore extends ChangeNotifier {
   String _newId(String prefix) =>
       '${prefix}_${_clock().microsecondsSinceEpoch}-${_counter++}';
 
+  bool readFailed = false;
+  bool writeFailed = false;
+  bool _reading = false;
+
   Future<void> load() async {
+    if (_reading || _loaded) return;
+    _reading = true;
     try {
       final prefs = await SharedPreferences.getInstance();
+      if (readFailed) await prefs.reload();
       final raw = prefs.getString(graphKey);
-      var parsed = false;
-      if (raw != null && raw.isNotEmpty) {
-        try {
-          _data = GraphData.fromJson(jsonDecode(raw) as Map<String, dynamic>);
-          parsed = true;
-        } catch (_) {
-          // 壊れた JSON は別キーへ退避してから復旧を試みる
-          // （空データで黙って上書きして全損、にしない）。
-          await prefs.setString(corruptBackupKey, raw);
+      if (raw != null) {
+        final json = jsonDecode(raw) as Map<String, dynamic>;
+        if (json['tasks'] is! List) throw const FormatException();
+        _data = GraphData.fromJson(json);
+      } else if (prefs.containsKey(legacyKey)) {
+        final legacy = prefs.getString(legacyKey);
+        _data = migrateFromV1Json(jsonDecode(legacy!) as List<dynamic>, _clock());
+        if (!await prefs.setString(graphKey, jsonEncode(_data.toJson()))) {
+          throw StateError('移行を保存できません');
         }
       }
-      if (!parsed) {
-        // v2 初回、または graph キーが読めなかった時: 旧キーがあれば
-        // 移行（し直）す（旧キーは消さない）。
-        final legacy = prefs.getString(legacyKey);
-        if (legacy != null && legacy.isNotEmpty) {
-          try {
-            final decoded = jsonDecode(legacy) as List<dynamic>;
-            _data = migrateFromV1Json(decoded, _clock());
-            await _save();
-          } catch (_) {
-            _data = GraphData();
-          }
-        }
+      _loaded = true;
+      readFailed = false;
+      _cleanGoals();
+      await _normalizeProposals();
+      for (final goal in _data.goals) {
+        _refreshGoalAchievement(goal.id);
       }
     } catch (_) {
-      // それでも読めなければ空から始める（落とさない）。
-      _data = GraphData();
+      _loaded = false;
+      readFailed = true;
+    } finally {
+      _reading = false;
+      notifyListeners();
     }
-    _normalizeProposals();
-    _loaded = true;
-    notifyListeners();
   }
 
   /// 保存データの提案を、読み込み時に「いま確認できるものだけ」へ正規化する
@@ -135,7 +147,7 @@ class GraphStore extends ChangeNotifier {
   ///   データに残り、1件却下しても印が「提案を確認中」のままになる事故が
   ///   実機で起きたため、ここでまとめて畳む。
   /// 変更があったら保存し直す（次回起動でも綺麗な状態から始める）。
-  void _normalizeProposals() {
+  Future<void> _normalizeProposals() async {
     var changed = false;
     final cutoff = _clock().subtract(const Duration(days: 90));
     final beforePrune = _data.proposals.length;
@@ -149,7 +161,7 @@ class GraphStore extends ChangeNotifier {
       if (p.status != ProposalStatus.pending) return false;
       final task = _data.taskById(p.taskId);
       // 対象が無い／未配置でない提案は、画面のどこからも確認できない。
-      if (task == null || task.status != TaskStatus.unplaced) return true;
+      if (task == null || task.memo || task.status != TaskStatus.unplaced) return true;
       // 消えたゴールを指す提案も、もう形にできない。
       if (p.goalId != null && _data.goalById(p.goalId!) == null) return true;
       return false;
@@ -166,7 +178,7 @@ class GraphStore extends ChangeNotifier {
     _data.proposals.removeWhere((p) =>
         p.status == ProposalStatus.pending && newestByTask[p.taskId] != p);
     changed = changed || _data.proposals.length != beforeClean;
-    if (changed) _save();
+    if (changed) await _save();
   }
 
   /// そのタスクの未確認提案を全部まとめて畳む。
@@ -186,16 +198,95 @@ class GraphStore extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> _save() async {
-    try {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(graphKey, jsonEncode(_data.toJson()));
-    } catch (_) {
-      // 保存に失敗しても画面の操作は続ける。
+  // 同時操作を順番に保存する。未確定の入力は他の変更の保存に混ぜない。
+  Future<void> _writes = Future.value();
+  Future<bool> _save({List<TaskNode>? additions}) {
+    final result = _writes.then((_) async {
+      if (!_loaded || readFailed) return false;
+      var ok = false;
+      try {
+        final prefs = await SharedPreferences.getInstance();
+        final snapshot = _data.toJson();
+        if (additions != null) {
+          snapshot['tasks'] = [
+            ...(snapshot['tasks'] as List),
+            for (final t in additions) t.toJson(),
+          ];
+        }
+        ok = await prefs.setString(graphKey, jsonEncode(snapshot));
+      } catch (_) {
+        ok = false;
+      }
+      if (!ok) {
+        // setString は書込失敗時にもメモリ上の値を更新する。
+        try {
+          await (await SharedPreferences.getInstance()).reload();
+        } catch (_) {}
+      }
+      if (ok && additions != null) {
+        _data.tasks.addAll(additions);
+        lastAddedText = additions.last.text;
+      }
+      final failed = !ok && (additions == null || writeFailed);
+      final refresh = failed != writeFailed || (ok && additions != null);
+      writeFailed = failed;
+      if (refresh) notifyListeners();
+      return ok;
+    });
+    _writes = result.then<void>((_) {});
+    return result;
+  }
+
+  Future<bool> retrySave() => _save();
+
+  Future<bool> capture(List<String> texts, {bool memo = false, DateTime? sent}) {
+    if (texts.isEmpty || !_loaded) return Future.value(false);
+    final now = sent ?? _clock();
+    final additions = texts.map((text) {
+      return TaskNode(
+        id: _newId('t'),
+        text: text,
+        createdAt: now,
+        memo: memo,
+        dateHint: parseDateWord(text, now),
+      );
+    }).toList();
+    return _save(additions: additions);
+  }
+
+  void setMemo(TaskNode task, bool value) {
+    if (task.status != TaskStatus.unplaced) return;
+    cancelGeneration();
+    task.memo = value;
+    task.proposalRejectedAt = null;
+    if (value) {
+      _foldPendingFor(task.id, ProposalStatus.rejected);
     }
+    _changed();
+  }
+
+  // 編集・削除・メモへの変更後に古い名前でまとめない。
+  void _cleanGoals({String? edited}) {
+    GoalProposal? clean(GoalProposal? p) {
+      if (p == null) return null;
+      final ids = p.taskIds.where((id) {
+        final t = _data.taskById(id);
+        return id != edited && t != null && !t.memo && t.goalId == null;
+      }).toList();
+      if (ids.length == p.taskIds.length) return p;
+      if (ids.length < 2) return null;
+      return GoalProposal.fromJson({...p.toJson(), 'taskIds': ids});
+    }
+
+    _data.goalProposal = clean(_data.goalProposal);
+    final kept = _data.laterGoals.map(clean).whereType<GoalProposal>().toList();
+    _data.laterGoals
+      ..clear()
+      ..addAll(kept);
   }
 
   void _changed() {
+    _cleanGoals();
     notifyListeners();
     _save();
   }
@@ -240,20 +331,25 @@ class GraphStore extends ChangeNotifier {
       // 対象が0件で何も起きなかった回も、診断には残す（v0.5.3）。
       // 「選んだのに何も起きない」が無言だと、AI以前の問題か
       // AIの問題か切り分けられなかった（ROOTCAUSE_AI_v1 §5）。
-      AiDiagnosticsStore.save(AiAttemptRecord(
-        at: _clock(),
-        platform: AiAttemptRecord.platformName,
-        selectedCount: selectedIds.length,
-        targetCount: 0,
-        finalSource: 'none',
-        fallbackReason:
-            '選んだタスクに、今回提案できるものが無かった（配置済み・確認待ち・今日「まだ置いとく」を選んだタスクは対象外）',
-      ));
+      AiDiagnosticsStore.save(
+        AiAttemptRecord(
+          at: _clock(),
+          platform: AiAttemptRecord.platformName,
+          selectedCount: selectedIds.length,
+          targetCount: 0,
+          finalSource: 'none',
+          fallbackReason: '選んだタスクに、今回提案できるものが無かった（配置済み・確認待ち・今日「まだ置いとく」を選んだタスクは対象外）',
+        ),
+      );
       return;
     }
     final targetIds = targets.map((t) => t.id).toSet();
     // 試行メモを開始する（この回の各段階の事実がここに集まる）。
     final attemptLog = AiAttemptLog.begin();
+    final stop = _stop = Completer<void>();
+    Future<T?> waitFor<T>(Future<T> operation) =>
+        Future.any<T?>([operation, stop.future.then<T?>((_) => null)]);
+    _skippedIds.clear();
     _generating = true;
     _phase = GenerationPhase.aiPreparing;
     _downloadProgress = null;
@@ -275,10 +371,11 @@ class GraphStore extends ChangeNotifier {
       // AIを試さずルールベースへ進む（ラベルにも正直に出す）。
       var availability = AiAvailability.unknown;
       try {
-        availability = await _aiAvailability();
+        availability = await waitFor(_aiAvailability()) ?? AiAvailability.unknown;
       } catch (_) {
         availability = AiAvailability.unknown;
       }
+      if (stop.isCompleted) return;
       diagAvailability = availability;
       _aiUnavailable = availability == AiAvailability.unavailable;
       // この回の生成時点で「AIが使えない端末」と分かっていたか。
@@ -294,26 +391,31 @@ class GraphStore extends ChangeNotifier {
             : GenerationPhase.aiGenerating;
         notifyListeners();
         try {
-          output = await _aiEngine.generate(_data, today(), targetIds);
+          output = await waitFor<EngineOutput?>(
+            _aiEngine.generate(_data, today(), targetIds),
+          );
         } catch (_) {
           output = null;
         }
+        if (stop.isCompleted) return;
         if (output != null) {
           // 検証は try/catch の内側で（中-2）。壊れた出力が検証で
           // 例外になっても、未処理エラーで無言で死なずルールへ進む。
-          ({List<PlacementDraft> placements, GoalProposalDraft? goalProposal})?
-              validated;
+          ({List<PlacementDraft> placements, GoalProposalDraft? goalProposal})? validated;
           try {
-            validated = validateOutput(_data, output,
-                allowedTaskIds: targetIds, today: today());
+            validated = validateOutput(
+              _data,
+              output,
+              allowedTaskIds: targetIds,
+              today: today(),
+            );
           } catch (_) {
             validated = null;
           }
           if (validated != null) {
             // 診断用: AIの返答のうち検証で残った／落とした件数。
             diagKept = validated.placements.length;
-            diagDropped =
-                output.placements.length - validated.placements.length;
+            diagDropped = output.placements.length - validated.placements.length;
             diagGoalKept = validated.goalProposal != null;
           }
           if (validated != null &&
@@ -331,14 +433,17 @@ class GraphStore extends ChangeNotifier {
       if (output == null) {
         _phase = GenerationPhase.ruleGenerating;
         notifyListeners();
-        final ruleOutput =
-            await _ruleEngine.generate(_data, today(), targetIds);
+        final ruleOutput = await waitFor(_ruleEngine.generate(_data, today(), targetIds));
+        if (stop.isCompleted) return;
         if (ruleOutput != null) {
-          ({List<PlacementDraft> placements, GoalProposalDraft? goalProposal})?
-              validated;
+          ({List<PlacementDraft> placements, GoalProposalDraft? goalProposal})? validated;
           try {
-            validated = validateOutput(_data, ruleOutput,
-                allowedTaskIds: targetIds, today: today());
+            validated = validateOutput(
+              _data,
+              ruleOutput,
+              allowedTaskIds: targetIds,
+              today: today(),
+            );
           } catch (_) {
             validated = null;
           }
@@ -351,23 +456,33 @@ class GraphStore extends ChangeNotifier {
           }
         }
       }
+      if (stop.isCompleted) return;
+      _skippedIds = targetIds.difference({
+        for (final p in output?.placements ?? <PlacementDraft>[]) p.taskId,
+      });
       if (output == null) return;
       diagSource = source;
       final now = _clock();
       for (final d in output.placements) {
-        _data.proposals.add(Proposal(
-          id: _newId('p'),
-          taskId: d.taskId,
-          goalId: d.goalId,
-          after: d.after,
-          before: d.before,
-          reason: d.reason,
-          createdAt: now,
-          source: source,
-          aiUnavailable: source == 'rule' && aiWasUnavailable,
-        ));
+        _data.proposals.add(
+          Proposal(
+            id: _newId('p'),
+            taskId: d.taskId,
+            goalId: d.goalId,
+            after: d.after,
+            before: d.before,
+            reason: d.reason,
+            createdAt: now,
+            source: source,
+            aiUnavailable: source == 'rule' && aiWasUnavailable,
+          ),
+        );
       }
-      if (output.goalProposal != null && _data.goalProposal == null) {
+      if (output.goalProposal != null &&
+          _data.goalProposal == null &&
+          !_data.laterGoals.any(
+            (g) => g.taskIds.any(output!.goalProposal!.taskIds.contains),
+          )) {
         _data.goalProposal = GoalProposal(
           id: _newId('gp'),
           name: output.goalProposal!.name,
@@ -382,46 +497,55 @@ class GraphStore extends ChangeNotifier {
         _changed();
       }
     } finally {
+      _stop = null;
+      if (stop.isCompleted) attemptLog.generateKind = 'cancelled';
       _generating = false;
       _phase = GenerationPhase.idle;
       _downloadProgress = null;
       notifyListeners();
       // 試行の記録を固めて保存する（v0.5.3）。次に設定の「AIの診断」を
       // 開けば、この回に何が起きたかが文章で読める。
-      AiDiagnosticsStore.save(AiAttemptRecord(
-        at: _clock(),
-        platform: AiAttemptRecord.platformName,
-        selectedCount: selectedIds.length,
-        targetCount: targets.length,
-        statusRaw: attemptLog.statusRaw,
-        statusMapped: attemptLog.statusMapped ?? diagAvailability.name,
-        generateCalled: attemptLog.generateCalled,
-        generateKind: attemptLog.generateKind,
-        nativeStage: attemptLog.nativeStage,
-        nativeErrorCode: attemptLog.nativeErrorCode,
-        nativeAiCoreErrorCode: attemptLog.nativeAiCoreErrorCode,
-        nativeMessage: attemptLog.nativeMessage,
-        nativeStatusRaw: attemptLog.nativeStatusRaw,
-        downloadEvents: List.of(attemptLog.downloadEvents),
-        rawLength: attemptLog.rawLength,
-        rawHead: attemptLog.rawHead,
-        parseOutcome: attemptLog.parseOutcome,
-        parseEntriesSeen: attemptLog.parseEntriesSeen,
-        parseEntriesDropped: attemptLog.parseEntriesDropped,
-        retried: attemptLog.retried,
-        retryParseOutcome: attemptLog.retryParseOutcome,
-        keptPlacements: diagKept,
-        droppedPlacements: diagDropped,
-        goalProposalKept: diagGoalKept,
-        finalSource: diagSource,
-        fallbackReason: _aiFallbackReason(
-            diagSource, diagAvailability, attemptLog, diagKept),
-      ));
+      AiDiagnosticsStore.save(
+        AiAttemptRecord(
+          at: _clock(),
+          platform: AiAttemptRecord.platformName,
+          selectedCount: selectedIds.length,
+          targetCount: targets.length,
+          statusRaw: attemptLog.statusRaw,
+          statusMapped: attemptLog.statusMapped ?? diagAvailability.name,
+          generateCalled: attemptLog.generateCalled,
+          generateKind: attemptLog.generateKind,
+          nativeStage: attemptLog.nativeStage,
+          nativeErrorCode: attemptLog.nativeErrorCode,
+          nativeAiCoreErrorCode: attemptLog.nativeAiCoreErrorCode,
+          nativeMessage: attemptLog.nativeMessage,
+          nativeStatusRaw: attemptLog.nativeStatusRaw,
+          downloadEvents: List.of(attemptLog.downloadEvents),
+          rawLength: attemptLog.rawLength,
+          rawHead: attemptLog.rawHead,
+          parseOutcome: attemptLog.parseOutcome,
+          parseEntriesSeen: attemptLog.parseEntriesSeen,
+          parseEntriesDropped: attemptLog.parseEntriesDropped,
+          retried: attemptLog.retried,
+          retryParseOutcome: attemptLog.retryParseOutcome,
+          keptPlacements: diagKept,
+          droppedPlacements: diagDropped,
+          goalProposalKept: diagGoalKept,
+          finalSource: diagSource,
+          fallbackReason: _aiFallbackReason(
+            diagSource,
+            diagAvailability,
+            attemptLog,
+            diagKept,
+          ),
+        ),
+      );
       AiAttemptLog.end();
     }
   }
 
   /// ルールになった理由を、普通の言葉で1文にする（診断表示用）。
+
   String _aiFallbackReason(String source, AiAvailability availability,
       AiAttemptLog log, int? kept) {
     if (source == 'ai') return '端末AIで生成できた';
@@ -471,8 +595,14 @@ class GraphStore extends ChangeNotifier {
   /// 「その場所でいい」: ノードと線が実線に確定する。
   /// 同じタスクに重複した未確認提案が残っていても、全部畳んで印を解消する。
   void acceptProposal(Proposal proposal) {
+    _accept(proposal);
+    _changed();
+  }
+
+  void _accept(Proposal proposal) {
+    if (proposal.status != ProposalStatus.pending) return;
     final task = _data.taskById(proposal.taskId);
-    if (task == null) return;
+    if (task == null || task.memo || task.status != TaskStatus.unplaced) return;
     _foldPendingFor(proposal.taskId, ProposalStatus.accepted);
     _placeTask(
       task,
@@ -484,16 +614,16 @@ class GraphStore extends ChangeNotifier {
       manual: false,
       aiUnavailable: proposal.aiUnavailable,
     );
-    _changed();
   }
 
-  /// 「全部その場所でいい」: 未確認の提案を古い順にまとめて採用する。
+  /// 「○件を道に置く」: 未確認の提案を古い順にまとめて採用する。
   void acceptAllProposals() {
     final pending = pendingProposals
       ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
     for (final p in pending) {
-      if (p.status == ProposalStatus.pending) acceptProposal(p);
+      _accept(p);
     }
+    if (pending.isNotEmpty) _changed();
   }
 
   /// 「まだ置いとく」: 未配置に戻る。ペナルティなし（同日は出し直さない）。
@@ -687,7 +817,7 @@ class GraphStore extends ChangeNotifier {
   /// つなぎ先を変える: 線の前（from）か後（to）を付け替える。
   /// 付け替え前の (from, to) を返す（「戻す」用）。付け替えられない時は null。
   /// 付け替えた線は手直しフラグが立ち、AIが以後上書きしない。
-  ({String from, String to})? reconnectEdge(
+  ({String from, String to, bool manual})? reconnectEdge(
     String edgeId, {
     String? newFrom,
     String? newTo,
@@ -698,23 +828,23 @@ class GraphStore extends ChangeNotifier {
     final to = newTo ?? edge.to;
     if (from == edge.from && to == edge.to) return null;
     if (!canConnect(from, to, ignoreEdgeId: edgeId)) return null;
-    final old = (from: edge.from, to: edge.to);
+    final old = (from: edge.from, to: edge.to, manual: edge.manual);
     edge.from = from;
     edge.to = to;
     edge.manual = true;
-    final fromTask = isGoalRef(from) ? null : _data.taskById(from);
-    if (fromTask != null) fromTask.manual = true;
     _refreshGoalAchievement(_data.taskById(to)?.goalId);
     _changed();
     return old;
   }
 
   /// reconnectEdge の取り消し（付け替え前の前後をそのまま戻す）。
-  void restoreEdgeEndpoints(String edgeId, String from, String to) {
+  void restoreEdgeEndpoints(String edgeId, String from, String to, {bool manual = false}) {
     final edge = _data.edges.where((e) => e.id == edgeId).firstOrNull;
     if (edge == null) return;
+    if (!canConnect(from,to,ignoreEdgeId:edgeId)) return;
     edge.from = from;
     edge.to = to;
+    edge.manual = manual;
     _changed();
   }
 
@@ -789,10 +919,16 @@ class GraphStore extends ChangeNotifier {
   }
 
   void updateText(TaskNode task, String text) {
-    task.text = text;
-    if (task.status == TaskStatus.unplaced) {
+    cancelGeneration();
+    if (dateWord(text) != dateWord(task.text)) {
       task.dateHint = parseDateWord(text, _clock());
     }
+    if (text!=task.text) {
+      _foldPendingFor(task.id,ProposalStatus.rejected);
+      _cleanGoals(edited:task.id);
+      task.proposalRejectedAt=null;
+    }
+    task.text = text;
     _changed();
   }
 
@@ -801,6 +937,7 @@ class GraphStore extends ChangeNotifier {
       TaskNode task) {
     final idx = _data.tasks.indexWhere((e) => e.id == task.id);
     if (idx < 0) return null;
+    cancelGeneration();
     final removedTask = _data.tasks.removeAt(idx);
     final removedEdges =
         _data.edges.where((e) => e.from == task.id || e.to == task.id).toList();
@@ -826,12 +963,12 @@ class GraphStore extends ChangeNotifier {
 
   // --- ゴール -----------------------------------------------------------------
 
-  void acceptGoalProposal() {
+  void acceptGoalProposal({String? name}) {
     final gp = _data.goalProposal;
     if (gp == null) return;
     final goal = Goal(
       id: _newId('g'),
-      name: gp.name,
+      name: name?.trim().isNotEmpty == true ? name!.trim() : gp.name,
       status: GoalStatus.adopted,
       createdAt: _clock(),
       taskIds: gp.taskIds,
@@ -839,9 +976,10 @@ class GraphStore extends ChangeNotifier {
     _data.goals.add(goal);
     for (final id in gp.taskIds) {
       final t = _data.taskById(id);
-      if (t != null && t.goalId == null) t.goalId = goal.id;
+      if (t != null && !t.memo && t.goalId == null) t.goalId = goal.id;
     }
     _data.goalProposal = null;
+    _refreshGoalAchievement(goal.id);
     _changed();
   }
 
@@ -859,8 +997,20 @@ class GraphStore extends ChangeNotifier {
     _changed();
   }
 
-  /// 「後で」: カードは残る（状態は変えない）。
-  void laterGoalProposal() {}
+  void laterGoalProposal() {
+    final current = _data.goalProposal;
+    if (current == null) return;
+    _data.laterGoals.add(current);
+    _data.goalProposal = null;
+    _changed();
+  }
+
+  void revisitGoal(GoalProposal saved) {
+    if (!_data.laterGoals.remove(saved)) return;
+    if (_data.goalProposal case final active?) _data.laterGoals.add(active);
+    _data.goalProposal = saved;
+    _changed();
+  }
 
   void renameGoal(String goalId, String name) {
     final g = _data.goalById(goalId);
@@ -871,17 +1021,20 @@ class GraphStore extends ChangeNotifier {
 
   /// ゴールへの引き込み候補: 未配置で、ゴール名のキーワードを含むもの。
   List<TaskNode> candidatesForGoal(Goal goal) {
-    final words = keywordsOf(goal.name);
-    if (words.isEmpty) return [];
     return _data.tasks
-        .where((t) =>
-            t.status == TaskStatus.unplaced &&
-            t.goalId != goal.id &&
-            words.any((w) => t.text.contains(w)))
+        .where(
+          (t) =>
+              t.status == TaskStatus.unplaced &&
+              !t.memo &&
+              t.goalId != goal.id &&
+              (t.proposalRejectedAt == null ||
+                  !isSameDay(t.proposalRejectedAt!, today())) &&
+              matchesGoal(goal.name, t.text),
+        )
         .toList();
   }
 
-  /// 候補をゴールに結びつけ、そのゴールの道の先端の後ろに置く。
+  /// 目的への所属だけを決める。作業の前後は決めない。
   void attachToGoal(String taskId, String goalId) {
     final task = _data.taskById(taskId);
     if (task == null) return;
@@ -889,24 +1042,10 @@ class GraphStore extends ChangeNotifier {
     // （後から採用されて二重配置になるのを防ぐ）。
     _foldPendingFor(taskId, ProposalStatus.accepted);
     task.goalId = goalId;
-    // そのゴールの配置済みタスクの先端を探す。
-    final siblings = _data.tasks
-        .where((t) => t.goalId == goalId && t.id != taskId && t.status != TaskStatus.unplaced)
-        .map((t) => t.id)
-        .toSet();
-    String? frontier;
-    if (siblings.isNotEmpty) {
-      final hasChild = <String>{
-        for (final e in _data.edges)
-          if (siblings.contains(e.from) && siblings.contains(e.to)) e.from,
-      };
-      final ends = siblings.difference(hasChild).toList()..sort();
-      frontier = ends.isEmpty ? null : ends.first;
-    }
     _placeTask(
       task,
       goalId: goalId,
-      after: [?frontier],
+      after: const [],
       before: const [],
       reason: '「${_data.goalById(goalId)?.name ?? ''}」に入れたよ',
       origin: 'user',
@@ -954,6 +1093,7 @@ class GraphStore extends ChangeNotifier {
     _data.edges
         .removeWhere((e) => dummyRefs.contains(e.from) || dummyRefs.contains(e.to));
     _data.proposals.removeWhere((p) => dummyTaskIds.contains(p.taskId));
+    _data.laterGoals.removeWhere((p)=>p.taskIds.any(dummyTaskIds.contains));
     final gp = _data.goalProposal;
     if (gp != null && gp.taskIds.any(dummyTaskIds.contains)) {
       _data.goalProposal = null;
@@ -974,7 +1114,7 @@ class GraphStore extends ChangeNotifier {
         (g.status != GoalStatus.adopted && g.status != GoalStatus.achieved)) {
       return;
     }
-    final members = _data.tasks.where((t) => t.goalId == goalId).toList();
+    final members = _data.members(goalId);
     final allDone = members.isNotEmpty &&
         members.every((t) => t.status == TaskStatus.done);
     if (allDone) {
