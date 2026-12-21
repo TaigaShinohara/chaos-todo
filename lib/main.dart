@@ -1,3 +1,5 @@
+import 'dart:async';
+
 // ignore: deprecated_member_use
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
@@ -66,11 +68,33 @@ class HomeShell extends StatefulWidget {
 
 class _HomeShellState extends State<HomeShell> {
   int _tab = 0;
+  Timer? _midnight;
+  late final AppLifecycleListener _life;
+
+  void _watchDate() {
+    _midnight?.cancel();
+    final now = widget.store.now();
+    final tomorrow = DateTime(now.year, now.month, now.day + 1);
+    _midnight = Timer(tomorrow.difference(now), _refreshDate);
+  }
+
+  void _refreshDate() {
+    _watchDate();
+    setState(() {});
+  }
+
+  void _switchTab(int index) {
+    FocusScope.of(context).unfocus();
+    setState(() => _tab = index);
+  }
+
   final ValueNotifier<String?> _sharedText = ValueNotifier(null);
 
   @override
   void initState() {
     super.initState();
+    _life = AppLifecycleListener(onResume: _refreshDate);
+    _watchDate();
     NativeBridge.initialSharedText().then((text) {
       if (text != null && mounted) {
         _sharedText.value = text;
@@ -90,6 +114,8 @@ class _HomeShellState extends State<HomeShell> {
 
   @override
   void dispose() {
+    _life.dispose();
+    _midnight?.cancel();
     _sharedText.dispose();
     super.dispose();
   }
@@ -105,16 +131,16 @@ class _HomeShellState extends State<HomeShell> {
               store: widget.store,
               isActive: _tab == 0,
               sharedText: _sharedText,
-              onGoToGraph: () => setState(() => _tab = 1),
+              onGoToGraph: () => _switchTab(1),
             ),
-            GraphScreen(store: widget.store),
+            GraphScreen(store: widget.store, onCapture: () => _switchTab(0)),
           ],
         ),
       ),
       bottomNavigationBar: NavigationBar(
         height: 80 * MediaQuery.textScalerOf(context).scale(1).clamp(1.0, 1.5),
         selectedIndex: _tab,
-        onDestinationSelected: (i) => setState(() => _tab = i),
+        onDestinationSelected: _switchTab,
         destinations: const [
           NavigationDestination(
             icon: Icon(Icons.arrow_downward_outlined),
@@ -184,6 +210,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
   void dispose() {
     widget.sharedText.removeListener(_applySharedText);
     _controller.removeListener(_clearNoteWhenTyping);
+    _scroll.dispose();
     _controller.dispose();
     _focusNode.dispose();
     super.dispose();
@@ -205,20 +232,56 @@ class _CaptureScreenState extends State<CaptureScreen> {
         TextSelection.collapsed(offset: _controller.text.length);
   }
 
-  void _save() {
+  final _scroll = ScrollController();
+
+  Future<void> _save({bool keepTyping = false}) async {
+    if (!widget.store.loaded) return;
     final text = _controller.text.trim();
     if (text.isEmpty) {
       setState(() => _note = '言葉を書いてから、落として');
       return;
     }
-    widget.store.add(text);
+    final lines = text
+        .split(RegExp(r'[\r\n]+'))
+        .map((line) => line.trim())
+        .where((line) => line.isNotEmpty)
+        .toList();
+    var split = false;
+    if (lines.length > 1) {
+      final choice = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          scrollable: true,
+          title: const Text('どう落とす？'),
+          content: Text(text, maxLines: 5, overflow: TextOverflow.ellipsis),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(context), child: const Text('書き直す')),
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('そのまま1件'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(context, true),
+              child: Text('行ごとに${lines.length}件'),
+            ),
+          ],
+        ),
+      );
+      if (!mounted || choice == null || _controller.text.trim() != text) return;
+      split = choice;
+    }
+    widget.store.addBatch(split ? lines : [text]);
     _controller.clear();
-    // 欄に視線を残すと、落ちた紙片と「つないで」がキーボードの下に隠れる。
-    _focusNode.unfocus();
+    if (keepTyping) {
+      _focusNode.requestFocus();
+    } else {
+      _focusNode.unfocus();
+    }
+    if (_scroll.hasClients) _scroll.jumpTo(0);
     setState(() => _note = null);
     SemanticsService.sendAnnouncement(
       View.of(context),
-      '落としたよ',
+      split ? '${lines.length}件落としたよ' : '落としたよ',
       TextDirection.ltr,
     );
   }
@@ -267,6 +330,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
       !_restingToday(task);
 
   void _enterSelection([String? firstId]) {
+    _focusNode.unfocus();
     setState(() {
       _selecting = true;
       if (firstId != null && _canSelectId(firstId)) _selected.add(firstId);
@@ -327,66 +391,140 @@ class _CaptureScreenState extends State<CaptureScreen> {
     return ListenableBuilder(
       listenable: widget.store,
       builder: (context, _) {
-        final loose = [
-          for (final task in widget.store.tasks)
-            if (task.status == TaskStatus.unplaced) task,
-        ]..sort((a, b) {
-            final c = b.createdAt.compareTo(a.createdAt);
-            return c != 0 ? c : b.id.compareTo(a.id);
-          });
+        final loose =
+            [
+              for (final task in widget.store.tasks)
+                if (task.status == TaskStatus.unplaced) task,
+            ]..sort((a, b) {
+              final c = b.createdAt.compareTo(a.createdAt);
+              return c != 0 ? c : b.id.compareTo(a.id);
+            });
         final selectable = [
           for (final task in loose)
             if (_canSelect(task)) task.id,
         ];
-        final showBar = widget.store.loaded &&
-            (_selecting || selectable.isNotEmpty);
+        final showBar = widget.store.loaded && (_selecting || selectable.isNotEmpty);
 
-        return Column(
-          children: [
-            Align(
-              alignment: Alignment.centerRight,
-              child: IconButton(
-                tooltip: '設定',
-                icon: const Icon(Icons.settings_outlined, color: kMuted),
-                onPressed: () => showAboutChaos(context, widget.store),
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
-              child: _DropWell(
-                controller: _controller,
-                focusNode: _focusNode,
-                onDrop: _save,
-                onVoice: _voice,
-              ),
-            ),
-            if (_note != null)
-              Padding(
-                padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(
-                    _note!,
-                    style: const TextStyle(fontSize: 14, color: kMuted),
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final compact =
+                constraints.maxHeight < 420 ||
+                MediaQuery.textScalerOf(context).scale(1) > 1.5;
+            final list = CustomScrollView(
+              controller: _scroll,
+              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+              slivers: [
+                SliverToBoxAdapter(
+                  child: Column(
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(left: 22, right: 6),
+                        child: Row(
+                          children: [
+                            const Expanded(
+                              child: Text(
+                                'カオスtodo',
+                                style: TextStyle(
+                                  fontWeight: FontWeight.w700,
+                                  color: kAccent,
+                                ),
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: '設定',
+                              icon: const Icon(Icons.settings_outlined, color: kMuted),
+                              onPressed: () => showAboutChaos(context, widget.store),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(20, 0, 20, 0),
+                        child: _DropWell(
+                          controller: _controller,
+                          focusNode: _focusNode,
+                          onDrop: () => _save(),
+                          onEnter: () => _save(keepTyping: true),
+                          onVoice: _voice,
+                        ),
+                      ),
+                      if (_note != null)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 10, 24, 0),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              _note!,
+                              style: const TextStyle(fontSize: 14, color: kMuted),
+                            ),
+                          ),
+                        ),
+                      const SizedBox(height: 12),
+                      if (widget.store.loaded && loose.isEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(24, 12, 24, 16),
+                          child: widget.store.tasks.isEmpty
+                              ? const Column(
+                                  children: [
+                                    CustomPaint(
+                                      size: Size(172, 72),
+                                      painter: _ThreadSketch(),
+                                    ),
+                                    SizedBox(height: 8),
+                                    Text(
+                                      '順番は、あとでいい。',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(
+                                        fontSize: 20,
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    SizedBox(height: 8),
+                                    Text(
+                                      '「牛乳を買う」も「旅に出たい」も、\n思いついたままに。',
+                                      textAlign: TextAlign.center,
+                                      style: TextStyle(color: kMuted),
+                                    ),
+                                  ],
+                                )
+                              : TextButton.icon(
+                                  onPressed: widget.onGoToGraph,
+                                  icon: const Icon(Icons.timeline),
+                                  label: const Text('道の続きを見る'),
+                                ),
+                        ),
+                      if (loose.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(22, 0, 22, 8),
+                          child: Align(
+                            alignment: Alignment.centerLeft,
+                            child: Text(
+                              _selecting ? 'つなぎたい言葉を選ぶ' : '落とした言葉  ${loose.length}',
+                              style: const TextStyle(color: kMuted, fontSize: 14),
+                            ),
+                          ),
+                        ),
+                      if (compact && showBar) _connectBar(selectable.length),
+                    ],
                   ),
                 ),
-              ),
-            const SizedBox(height: 12),
-            if (!widget.store.loaded)
-              const Spacer()
-            else if (loose.isEmpty)
-              const Spacer()
-            else
-              Expanded(
-                child: ListView.separated(
+                SliverPadding(
                   padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-                  itemCount: loose.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, i) => _scrap(loose[i]),
+                  sliver: SliverList.separated(
+                    itemCount: loose.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (context, i) => _scrap(loose[i]),
+                  ),
                 ),
-              ),
-            if (showBar) _connectBar(selectable.length),
-          ],
+              ],
+            );
+            return Column(
+              children: [
+                Expanded(child: list),
+                if (!compact && showBar) _connectBar(selectable.length),
+              ],
+            );
+          },
         );
       },
     );
@@ -409,6 +547,8 @@ class _CaptureScreenState extends State<CaptureScreen> {
       selected: _selecting && selected,
       label: label,
       excludeSemantics: true,
+      enabled: !_selecting || selectable,
+      onTap: !_selecting || selectable ? () => _onScrapTap(task) : null,
       child: Material(
         color: selected ? const Color(0xFFDDD4C6) : kCardBg,
         borderRadius: BorderRadius.circular(kScrapRadius),
@@ -443,7 +583,7 @@ class _CaptureScreenState extends State<CaptureScreen> {
                       style: const TextStyle(fontSize: 13, color: kMuted),
                     ),
                   ),
-                if (hasProposal || resting)
+                if (!_selecting && (hasProposal || resting))
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: Text(
@@ -537,12 +677,14 @@ class _DropWell extends StatelessWidget {
     required this.controller,
     required this.focusNode,
     required this.onDrop,
+    required this.onEnter,
     required this.onVoice,
   });
 
   final TextEditingController controller;
   final FocusNode focusNode;
   final VoidCallback onDrop;
+  final VoidCallback onEnter;
   final VoidCallback onVoice;
 
   @override
@@ -566,7 +708,8 @@ class _DropWell extends StatelessWidget {
                 minLines: 2,
                 maxLines: 6,
                 textInputAction: TextInputAction.done,
-                onSubmitted: (_) => onDrop(),
+                onEditingComplete: () => controller.clearComposing(),
+                onSubmitted: (_) => onEnter(),
                 style: const TextStyle(fontSize: 22, height: 1.35, color: kInk),
                 decoration: const InputDecoration(
                   hintText: 'ここに落とす',
@@ -584,8 +727,18 @@ class _DropWell extends StatelessWidget {
                     icon: const Icon(Icons.mic_none),
                     onPressed: onVoice,
                   ),
-                  const Spacer(),
-                  IconButton(
+                  const Expanded(
+                    child: Text(
+                      'Enterで続けて入力',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 13, color: kMuted),
+                    ),
+                  ),
+                  IconButton.filled(
+                    style: IconButton.styleFrom(
+                      backgroundColor: kAccent,
+                      foregroundColor: Colors.white,
+                    ),
                     tooltip: '落とす',
                     icon: const Icon(Icons.arrow_downward),
                     onPressed: onDrop,
@@ -598,4 +751,37 @@ class _DropWell extends StatelessWidget {
       ),
     );
   }
+}
+
+/// 初回だけ、絡まった糸が一本の道になる様子を描く。
+class _ThreadSketch extends CustomPainter {
+  const _ThreadSketch();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final thread = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 2
+      ..color = kAccent;
+    final strand = Path()
+      ..moveTo(8, 45)
+      ..cubicTo(20, 65, 68, 12, 38, 11)
+      ..cubicTo(8, 10, 30, 72, 61, 56)
+      ..cubicTo(93, 40, 35, 15, 43, 44)
+      ..cubicTo(51, 70, 72, 20, 92, 30)
+      ..cubicTo(123, 45, 131, 36, 164, 36);
+    canvas.drawPath(strand, thread);
+    for (final point in const [
+      Offset(8, 45),
+      Offset(92, 30),
+      Offset(128, 37),
+      Offset(164, 36),
+    ]) {
+      canvas.drawCircle(point, 5, Paint()..color = point.dx == 164 ? kAccent : kBg);
+      canvas.drawCircle(point, 5, thread);
+    }
+  }
+
+  @override
+  bool shouldRepaint(_ThreadSketch oldDelegate) => false;
 }

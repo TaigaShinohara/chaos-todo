@@ -203,7 +203,16 @@ class GraphStore extends ChangeNotifier {
   // --- 入れる ---------------------------------------------------------------
 
   /// 1件放り込む。未配置のタスクとして保存される（日付の判定はこの瞬間に1回）。
-  TaskNode add(String text) {
+  TaskNode add(String text) => addBatch([text]).single;
+
+  /// まとめて落とすときも、変更通知と保存は一度だけ。
+  List<TaskNode> addBatch(List<String> texts) {
+    final added = texts.map(_appendTask).toList();
+    if (added.isNotEmpty) _changed();
+    return added;
+  }
+
+  TaskNode _appendTask(String text) {
     final now = _clock();
     final task = TaskNode(
       id: _newId('t'),
@@ -213,7 +222,6 @@ class GraphStore extends ChangeNotifier {
     );
     _data.tasks.add(task);
     lastAddedText = text;
-    _changed();
     return task;
   }
 

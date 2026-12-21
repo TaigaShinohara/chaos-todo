@@ -1,3 +1,4 @@
+import 'models.dart';
 import 'graph_models.dart';
 
 /// ノード図の自動配置（SPEC v2「レイアウト」）。
@@ -227,24 +228,23 @@ GraphLayout computeLayout({
   return (scope: scope, faint: faint);
 }
 
-/// 「次にやる」ノード: 配置済み・未完了で、範囲内の親が全部完了しているもの。
-Set<String> nextTaskIds(GraphData data, Set<String> scope) {
-  final result = <String>{};
-  for (final id in scope) {
-    final task = data.taskById(id);
-    if (task == null || task.status != TaskStatus.placed) continue;
-    var blocked = false;
-    for (final e in data.edges) {
-      if (e.to != id) continue;
-      final parent = data.taskById(e.from);
-      if (parent != null &&
-          scope.contains(parent.id) &&
-          parent.status != TaskStatus.done) {
-        blocked = true;
-        break;
-      }
-    }
-    if (!blocked) result.add(id);
-  }
-  return result;
+/// 表示範囲外の親も含む。道の名前や仮の線は前提条件にしない。
+Set<String> nextTaskIds(GraphData data, Set<String> scope, {DateTime? today}) {
+  final unfinished = {
+    for (final task in data.tasks)
+      if (task.status != TaskStatus.done) task.id,
+  };
+  final blocked = {
+    for (final edge in data.edges)
+      if (unfinished.contains(edge.from)) edge.to,
+  };
+  return {
+    for (final task in data.tasks)
+      if (scope.contains(task.id) &&
+          task.status == TaskStatus.placed &&
+          !blocked.contains(task.id) &&
+          (today == null || task.dateHint == null ||
+              !dateOnly(task.dateHint!).isAfter(dateOnly(today))))
+        task.id,
+  };
 }

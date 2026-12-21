@@ -88,6 +88,7 @@ ThemeData chaosTheme({String? fontFamily}) {
     ),
     navigationBarTheme: NavigationBarThemeData(
       backgroundColor: kBg,
+      iconTheme: const WidgetStatePropertyAll(IconThemeData(color: kAccent)),
       indicatorColor: const Color(0xFFD5E4E1),
       labelTextStyle: WidgetStateProperty.resolveWith((states) {
         final selected = states.contains(WidgetState.selected);

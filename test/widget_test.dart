@@ -130,8 +130,8 @@ void main() {
     expect(store.tasks.single.status, TaskStatus.unplaced);
     expect(find.text('牛乳を買う'), findsOneWidget);
     expect(tester.widget<TextField>(field).controller!.text, isEmpty);
-    // 落としたあとは欄から離れる。紙片と「つないで」が次に見える。
-    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isFalse);
+    // Enter は続けて入力できる。
+    expect(tester.widget<TextField>(field).focusNode!.hasFocus, isTrue);
     expect(find.text('つないで'), findsOneWidget);
   });
 

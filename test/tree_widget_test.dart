@@ -101,7 +101,8 @@ void main() {
 
     // ゴールツリー（ゴールの印＋名前が見出しになる）。
     expect(find.text('引っ越し'), findsOneWidget);
-    expect(find.text('見積もり'), findsOneWidget);
+    expect(find.descendant(of: find.byType(GraphCanvas), matching: find.text('見積もり')), findsOneWidget);
+    expect(find.descendant(of: find.byKey(const ValueKey('first-step')), matching: find.text('見積もり')), findsOneWidget);
     expect(find.text('転出届'), findsOneWidget);
     // ゴールなしツリー（根のタスクが見出しにもノードにも出る）。
     expect(find.text('買い物リスト'), findsWidgets);
