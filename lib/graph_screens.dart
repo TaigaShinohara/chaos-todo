@@ -29,6 +29,8 @@ class GraphCanvas extends StatelessWidget {
   const GraphCanvas({
     super.key,
     required this.store,
+    this.reveal,
+    this.embedded = false,
     required this.scopeTaskIds,
     required this.ghostTaskIds,
     required this.onTapTask,
@@ -39,6 +41,9 @@ class GraphCanvas extends StatelessWidget {
   });
 
   final GraphStore store;
+
+  final Animation<double>? reveal;
+  final bool embedded;
 
   /// 実体で描くタスク。
   final Set<String> scopeTaskIds;
@@ -80,40 +85,40 @@ class GraphCanvas extends StatelessWidget {
       }
     }
     final trees = partitionTrees(data, displayIds, extraEdges: extraEdges);
-    final next = nextTaskIds(data, scopeTaskIds);
+    final next = nextTaskIds(data, scopeTaskIds, today: store.today());
 
     // 縦スクロールだけ（ツリーが縦に積み上がる）。
-    return SingleChildScrollView(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          for (var i = 0; i < trees.length; i++) ...[
-            if (i > 0)
-              const Divider(
-                height: 1,
-                thickness: 1,
-                color: Color(0xFFE5DFD2),
-                indent: 20,
-                endIndent: 20,
-              ),
-            _TreeSection(
-              key: ValueKey('tree-${trees[i].key}'),
-              store: store,
-              tree: trees[i],
-              ghostTaskIds: ghostTaskIds,
-              ghostEdgeKeys: ghostEdgeKeys,
-              nextTaskIds: next,
-              onTapTask: onTapTask,
-              onTapGhost: onTapGhost,
-              relinkFromId: relinkFromId,
-              onRelinkTarget: onRelinkTarget,
-              fixTaskId: fixTaskId,
+    final content = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        for (var i = 0; i < trees.length; i++) ...[
+          if (i > 0)
+            const Divider(
+              height: 1,
+              thickness: 1,
+              color: Color(0xFFE5DFD2),
+              indent: 20,
+              endIndent: 20,
             ),
-          ],
-          const SizedBox(height: 12),
+          _TreeSection(
+            key: ValueKey('tree-${trees[i].key}'),
+            store: store,
+            reveal: reveal,
+            tree: trees[i],
+            ghostTaskIds: ghostTaskIds,
+            ghostEdgeKeys: ghostEdgeKeys,
+            nextTaskIds: next,
+            onTapTask: onTapTask,
+            onTapGhost: onTapGhost,
+            relinkFromId: relinkFromId,
+            onRelinkTarget: onRelinkTarget,
+            fixTaskId: fixTaskId,
+          ),
         ],
-      ),
+        const SizedBox(height: 12),
+      ],
     );
+    return embedded ? content : SingleChildScrollView(child: content);
   }
 }
 
@@ -127,6 +132,7 @@ class _TreeSection extends StatefulWidget {
     required this.tree,
     required this.ghostTaskIds,
     required this.ghostEdgeKeys,
+    required this.reveal,
     required this.nextTaskIds,
     required this.onTapTask,
     required this.onTapGhost,
@@ -139,6 +145,7 @@ class _TreeSection extends StatefulWidget {
   final WorkflowTree tree;
   final Set<String> ghostTaskIds;
   final Set<String> ghostEdgeKeys;
+  final Animation<double>? reveal;
   final Set<String> nextTaskIds;
   final void Function(TaskNode task) onTapTask;
   final void Function(TaskNode task, Proposal proposal) onTapGhost;
@@ -207,6 +214,8 @@ class _TreeSectionState extends State<_TreeSection> {
               Positioned.fill(
                 child: CustomPaint(
                   painter: _TreeEdgePainter(
+                    rowHeight: rowHeight,
+                    reveal: widget.reveal,
                     tree: tree,
                     ghostTaskIds: widget.ghostTaskIds,
                     ghostEdgeKeys: widget.ghostEdgeKeys,
@@ -274,12 +283,11 @@ class _TreeSectionState extends State<_TreeSection> {
       return Positioned(
         left: 0,
         right: 0,
-        top: center.dy - 20,
-        height: 40,
+        top: center.dy - rowHeight / 2,
+        height: rowHeight,
         child: Semantics(
           button: true,
           label: '道の始まり、${goal.name}',
-          excludeSemantics: true,
           child: InkWell(
             onTap: () {
               Navigator.of(context).push(
@@ -302,6 +310,7 @@ class _TreeSectionState extends State<_TreeSection> {
                     color: kWaitFill,
                     border: Border.all(color: kMuted, width: 1.5),
                   ),
+                  child: const Icon(Icons.flag_outlined, size: 20, color: kAccent),
                 ),
                 const SizedBox(width: 10),
                 Expanded(
@@ -420,7 +429,10 @@ class _TreeSectionState extends State<_TreeSection> {
                           width: isFixTarget || isRelinkSource ? 3 : 1.5,
                         ),
                       ),
-                child: null,
+                child: isDone
+                    ? const Icon(Icons.check_rounded, color: kAccent)
+                    : isNext ? const Icon(Icons.play_arrow_rounded, color: Colors.white)
+                    : null,
               ),
             ),
             const SizedBox(width: 10),
@@ -430,7 +442,7 @@ class _TreeSectionState extends State<_TreeSection> {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 13.5,
+                  fontSize: 15,
                   color: isDone ? kMuted : kInk,
                   fontWeight: isNext ? FontWeight.w600 : FontWeight.normal,
                 ),
@@ -488,12 +500,17 @@ class _TreeEdgePainter extends CustomPainter {
     required this.tree,
     required this.ghostTaskIds,
     required this.ghostEdgeKeys,
+    required this.rowHeight,
     required this.centerOf,
-  });
+    required this.reveal,
+  }) : super(repaint: reveal);
+
+  final Animation<double>? reveal;
 
   final WorkflowTree tree;
   final Set<String> ghostTaskIds;
   final Set<String> ghostEdgeKeys;
+  final double rowHeight;
   final Offset Function(String) centerOf;
 
   @override
@@ -503,24 +520,44 @@ class _TreeEdgePainter extends CustomPainter {
       ..style = PaintingStyle.stroke
       ..strokeWidth = 1.6;
     final faint = Paint()
-      ..color = kMuted.withValues(alpha: 0.4)
+      ..color = kMuted.withValues(alpha: 0.8)
       ..style = PaintingStyle.stroke
-      ..strokeWidth = 1.1;
+      ..strokeWidth = 1.5;
+    // 非隣接の行をつなぐ糸が途中の玉を通ると、並行作業が直列に見える。
+    // 左余白の3列を使い、区間が重ならないものから再利用する。
+    final laneEnds = [
+      double.negativeInfinity,
+      double.negativeInfinity,
+      double.negativeInfinity,
+    ];
     for (final (from, to) in tree.links) {
       final a = centerOf(from);
       final b = centerOf(to);
       if (a == Offset.zero || b == Offset.zero) continue;
-      final dashed = ghostEdgeKeys.contains('$from>$to') ||
+      final dashed =
+          ghostEdgeKeys.contains('$from>$to') ||
           ghostTaskIds.contains(from) ||
           ghostTaskIds.contains(to);
       final paint = dashed ? faint : solid;
-      final fromR = isGoalRef(from) ? 20.0 : 21.0;
-      final toR = isGoalRef(to) ? 20.0 : 21.0;
-      final start = Offset(a.dx, a.dy + fromR * 0.8);
-      final end = Offset(b.dx - toR - 3, b.dy);
       final List<Offset> path;
-      if (end.dx > a.dx + 4 && b.dy > a.dy) {
-        path = [start, Offset(a.dx, b.dy), end];
+      if ((b.dy - a.dy).abs() > rowHeight * 1.5) {
+        final top = math.min(a.dy, b.dy);
+        var lane = laneEnds.indexWhere((end) => end < top);
+        if (lane == -1) lane = laneEnds.indexOf(laneEnds.reduce(math.min));
+        laneEnds[lane] = math.max(a.dy, b.dy);
+        final x = 21.0 - 8 * lane;
+        final direction = (b.dy - a.dy).sign;
+        final dy = dashed ? 0.0 : direction * 12;
+        path = [
+          a,
+          Offset(a.dx - 25, a.dy + dy),
+          Offset(x + 5, a.dy + dy),
+          Offset(x, a.dy + dy + direction * 5),
+          Offset(x, b.dy - dy - direction * 5),
+          Offset(x + 5, b.dy - dy),
+          Offset(b.dx - 25, b.dy - dy),
+          b,
+        ];
       } else {
         path = [a, b];
       }
@@ -539,6 +576,11 @@ class _TreeEdgePainter extends CustomPainter {
   void _dashedPath(Canvas canvas, List<Offset> points, Paint paint) {
     const dash = 5.0;
     const gap = 4.0;
+    var remaining = 0.0;
+    for (var i = 1; i < points.length; i++) {
+      remaining += (points[i] - points[i - 1]).distance;
+    }
+    remaining *= reveal?.value ?? 1;
     var rest = dash;
     var drawing = true;
     for (var i = 0; i + 1 < points.length; i++) {
@@ -547,16 +589,15 @@ class _TreeEdgePainter extends CustomPainter {
       final total = (to - from).distance;
       if (total == 0) continue;
       var walked = 0.0;
-      while (walked < total) {
-        final step = math.min(rest, total - walked);
+      while (walked < total && remaining > 0) {
+        final step = math.min(remaining, math.min(rest, total - walked));
+        remaining -= step;
         final t1 = walked / total;
         final t2 = (walked + step) / total;
         if (drawing) {
           canvas.drawLine(
-            Offset(from.dx + (to.dx - from.dx) * t1,
-                from.dy + (to.dy - from.dy) * t1),
-            Offset(from.dx + (to.dx - from.dx) * t2,
-                from.dy + (to.dy - from.dy) * t2),
+            Offset(from.dx + (to.dx - from.dx) * t1, from.dy + (to.dy - from.dy) * t1),
+            Offset(from.dx + (to.dx - from.dx) * t2, from.dy + (to.dy - from.dy) * t2),
             paint,
           );
         }
@@ -573,6 +614,7 @@ class _TreeEdgePainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _TreeEdgePainter old) => true;
 }
+
 class _DashedCirclePainter extends CustomPainter {
   _DashedCirclePainter({required this.fill, required this.border, required this.size});
   final Color fill;
@@ -973,7 +1015,8 @@ void deleteTaskWithUndo(BuildContext context, GraphStore store, TaskNode task) {
 // ---------------------------------------------------------------------------
 
 class GraphScreen extends StatefulWidget {
-  const GraphScreen({super.key, required this.store});
+  const GraphScreen({super.key, required this.store, this.onCapture});
+  final VoidCallback? onCapture;
 
   final GraphStore store;
 
@@ -981,7 +1024,67 @@ class GraphScreen extends StatefulWidget {
   State<GraphScreen> createState() => _GraphScreenState();
 }
 
-class _GraphScreenState extends State<GraphScreen> {
+class _GraphScreenState extends State<GraphScreen> with SingleTickerProviderStateMixin {
+  String? _choice;
+  final _scroll = ScrollController();
+  late final _reveal = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 380),
+    value: 1,
+  );
+  bool _wasGenerating = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _wasGenerating = widget.store.generating;
+    widget.store.addListener(_onGeneration);
+  }
+
+  @override
+  void didUpdateWidget(GraphScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.store != widget.store) {
+      oldWidget.store.removeListener(_onGeneration);
+      widget.store.addListener(_onGeneration);
+      _wasGenerating = widget.store.generating;
+      _choice = _fixTaskId = _relinkFromId = null;
+    }
+  }
+
+  void _onGeneration() {
+    if (_fixTaskId != null && widget.store.pendingProposalFor(_fixTaskId!) == null) {
+      _fixTaskId = null;
+    }
+    if (_relinkFromId != null && widget.store.data.taskById(_relinkFromId!) == null) {
+      _relinkFromId = null;
+    }
+    final busy = widget.store.generating;
+    if (busy && !_wasGenerating && _scroll.hasClients) _scroll.jumpTo(0);
+    if (!busy &&
+        _wasGenerating &&
+        widget.store.pendingProposals.isNotEmpty &&
+        !MediaQuery.of(context).disableAnimations) {
+      _reveal.forward(from: 0);
+    }
+    _wasGenerating = busy;
+  }
+
+  @override
+  void dispose() {
+    widget.store.removeListener(_onGeneration);
+    _reveal.dispose();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openTask(TaskNode task) async {
+    final action = await showTaskSheet(context, widget.store, task);
+    if (action == 'relink' && mounted) {
+      setState(() => _relinkFromId = task.id);
+    }
+  }
+
   String? _relinkFromId;
   String? _fixTaskId;
   bool _earlierOpen = false;
@@ -1003,239 +1106,338 @@ class _GraphScreenState extends State<GraphScreen> {
         // 競合状態でも、実体ノードを破線で描かない。N4）。
         final ghostIds = <String>{
           for (final p in store.pendingProposals)
-            if (data.taskById(p.taskId)?.status == TaskStatus.unplaced)
-              p.taskId,
+            if (data.taskById(p.taskId)?.status == TaskStatus.unplaced) p.taskId,
         };
-        final hasUnplaced =
-            data.tasks.any((t) => t.status == TaskStatus.unplaced);
+        final hasUnplaced = data.tasks.any((t) => t.status == TaskStatus.unplaced);
         final doneToday = data.tasks
-            .where((t) =>
-                t.status == TaskStatus.done &&
-                t.doneDate != null &&
-                isSameDay(t.doneDate!, today))
+            .where(
+              (t) =>
+                  t.status == TaskStatus.done &&
+                  t.doneDate != null &&
+                  isSameDay(t.doneDate!, today),
+            )
             .length;
-        final activeInScope = scopeInfo.scope
-            .map(data.taskById)
-            .where((t) => t != null && t.status == TaskStatus.placed)
-            .length;
-        // 未確認の提案が残っている間は「今日はもう終わり」を出さない。
-        final allDone = activeInScope == 0 &&
-            doneToday > 0 &&
-            store.pendingProposals.isEmpty;
+        final choices = nextTaskIds(data, scopeInfo.scope, today: today).toList();
+        final active = data.tasks.where((t) => t.status == TaskStatus.placed);
+        final due = active.any(
+          (t) => t.dateHint == null || !dateOnly(t.dateHint!).isAfter(today),
+        );
+        final resting =
+            hasUnplaced &&
+            data.tasks
+                .where((t) => t.status == TaskStatus.unplaced)
+                .every(
+                  (t) =>
+                      t.proposalRejectedAt != null &&
+                      isSameDay(t.proposalRejectedAt!, today),
+                );
+        final editing = _relinkFromId != null || _fixTaskId != null;
+        final normal = store.loaded && !editing && !store.generating && ghostIds.isEmpty;
 
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      '${today.month}月${today.day}日（${_weekdays[today.weekday - 1]}）',
-                      style: const TextStyle(fontSize: 14, color: kMuted),
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.settings_outlined, color: kMuted),
-                    tooltip: '設定',
-                    onPressed: () => showAboutChaos(context, store),
-                  ),
-                ],
-              ),
-            ),
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              child: Wrap(
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  TextButton(
-                    onPressed: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => GoalScreen(store: store),
-                      ),
-                    ),
-                    child: const Text('道の名前'),
-                  ),
-                  if (data.tasks.any((t) =>
-                      t.status == TaskStatus.placed ||
-                      t.status == TaskStatus.done))
-                    TextButton(
-                      onPressed: () => Navigator.of(context).push(
-                        MaterialPageRoute<void>(
-                          builder: (_) =>
-                              ConnectionReviewScreen(store: store),
-                        ),
-                      ),
-                      child: const Text('つながりを見直す'),
-                    ),
-                ],
-              ),
-            ),
-            if (data.goalProposal != null)
-              _GoalNameKnot(store: store, proposal: data.goalProposal!),
-            if (store.generating) _generatingRow(store.generationPhase),
-            if (!store.generating &&
-                store.pendingProposals
-                    .any((p) => p.source == 'rule' && p.aiUnavailable))
-              const Padding(
-                padding: EdgeInsets.fromLTRB(20, 0, 20, 4),
-                child: Text(
-                  'この端末ではAIが使えなかったよ',
-                  style: TextStyle(fontSize: 13, color: kMuted),
-                ),
-              ),
-            if (!store.generating && store.pendingProposals.isNotEmpty)
+        return SingleChildScrollView(
+          controller: _scroll,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-                child: Wrap(
-                  spacing: 6,
-                  runSpacing: 4,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                padding: const EdgeInsets.fromLTRB(20, 8, 8, 0),
+                child: Row(
                   children: [
-                    for (final s in {
-                      for (final p in store.pendingProposals)
-                        (p.source, p.aiUnavailable),
-                    })
-                      SourceLabel(
-                        source: s.$1,
-                        aiUnavailable: s.$2,
+                    Expanded(
+                      child: Text(
+                        '${today.month}月${today.day}日（${_weekdays[today.weekday - 1]}）',
+                        style: const TextStyle(fontSize: 14, color: kMuted),
                       ),
-                    if (store.pendingProposals
-                        .any((p) => p.source == 'rule' && p.aiUnavailable))
-                      TextButton(
-                        onPressed: () => showAboutChaos(context, store),
-                        child: const Text('設定で準備する'),
-                      ),
-                    TextButton(
-                      onPressed: () {
-                        // 図にとどまる。見直しへは、知らせの中から任意で進む。
-                        store.acceptAllProposals();
-                        ScaffoldMessenger.of(context)
-                          ..hideCurrentSnackBar()
-                          ..showSnackBar(
-                            const SnackBar(
-                              content: Text('提案どおり置いたよ'),
-                            ),
-                          );
-                      },
-                      child: const Text('全部その場所でいい'),
                     ),
-                    TextButton(
-                      onPressed: () => store.dismissAllProposals(),
-                      child: const Text('全部今日は置かない'),
+                    IconButton(
+                      icon: const Icon(Icons.settings_outlined, color: kMuted),
+                      tooltip: '設定',
+                      onPressed: () => showAboutChaos(context, store),
                     ),
                   ],
                 ),
               ),
-            if (_relinkFromId != null)
-              _banner('次に触った玉へつなぐ', () {
-                setState(() => _relinkFromId = null);
-              }),
-            if (_fixTaskId != null)
-              _banner('玉を長押しして、置き直してね', () {
-                setState(() => _fixTaskId = null);
-              }),
-            Expanded(
-              child: !store.loaded
-                  ? const SizedBox.shrink()
-                  : scopeInfo.scope.isEmpty &&
-                          ghostIds.isEmpty &&
-                          data.goalProposal == null
-                  ? Center(
-                      child: Text(
-                        hasUnplaced
-                            ? 'まだ道はないよ。言葉は、落とすところにある'
-                            : 'まだ道はないよ。言葉を落とすと、ここに伸びる',
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(fontSize: 16, color: kMuted),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => Scaffold(
+                            body: SafeArea(child: GoalScreen(store: store)),
+                          ),
+                        ),
                       ),
-                    )
-                  : GraphCanvas(
-                      store: store,
-                      scopeTaskIds: scopeInfo.scope,
-                      ghostTaskIds: ghostIds,
-                      relinkFromId: _relinkFromId,
-                      fixTaskId: _fixTaskId,
-                      onRelinkTarget: (target) {
-                        final from = _relinkFromId;
-                        setState(() => _relinkFromId = null);
-                        if (from != null) _doRelink(from, target);
-                      },
-                      onTapTask: (task) async {
-                        final action =
-                            await showTaskSheet(context, store, task);
-                        if (action == 'relink' && mounted) {
-                          setState(() => _relinkFromId = task.id);
-                        }
-                      },
-                      onTapGhost: (task, proposal) {
-                        showProposalSheet(
-                          context,
-                          store,
-                          task,
-                          proposal,
-                          onFix: () =>
-                              setState(() => _fixTaskId = task.id),
-                        );
-                      },
+                      child: const Text('道の名前'),
                     ),
-            ),
-            if (scopeInfo.faint.isNotEmpty)
-              // 「この先」帯は高さを絞り、帯の中でスクロールする
-              // （件数が増えても主役の図を圧迫しない）。
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 120),
-                child: SingleChildScrollView(
+                    if (data.tasks.any(
+                      (t) => t.status == TaskStatus.placed || t.status == TaskStatus.done,
+                    ))
+                      TextButton(
+                        onPressed: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => ConnectionReviewScreen(store: store),
+                          ),
+                        ),
+                        child: const Text('つながりを見直す'),
+                      ),
+                  ],
+                ),
+              ),
+              if (normal && choices.isNotEmpty)
+                _step(data, choices, doneToday)
+              else if (normal)
+                _pause(
+                  due: due,
+                  future: active.isNotEmpty,
+                  resting: resting,
+                  loose: hasUnplaced,
+                  done: doneToday,
+                  history: data.tasks.any((t) => t.status == TaskStatus.done),
+                ),
+              if (data.goalProposal != null && !editing && ghostIds.isEmpty)
+                _GoalNameKnot(store: store, proposal: data.goalProposal!),
+              if (store.generating) _generatingRow(store.generationPhase),
+              if (!store.generating &&
+                  store.pendingProposals.any((p) => p.source == 'rule' && p.aiUnavailable))
+                const Padding(
+                  padding: EdgeInsets.fromLTRB(20, 0, 20, 4),
+                  child: Text(
+                    'この端末ではAIが使えなかったよ',
+                    style: TextStyle(fontSize: 13, color: kMuted),
+                  ),
+                ),
+              if (!store.generating && ghostIds.isNotEmpty && !editing)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  child: TextButton.icon(
+                    icon: const Icon(Icons.radio_button_unchecked),
+                    onPressed: () {
+                      final task = data.taskById(ghostIds.first)!;
+                      showProposalSheet(
+                        context,
+                        store,
+                        task,
+                        store.pendingProposalFor(task.id)!,
+                        onFix: () => setState(() => _fixTaskId = task.id),
+                      );
+                    },
+                    label: Text('仮置き${ghostIds.length}件をひとつずつ見る'),
+                  ),
+                ),
+              if (!store.generating && store.pendingProposals.isNotEmpty && !editing)
+                Padding(
                   padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
                   child: Wrap(
-                    spacing: 10,
-                    runSpacing: 6,
+                    spacing: 6,
+                    runSpacing: 4,
                     crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      const Text('この先',
-                          style: TextStyle(fontSize: 12, color: kMuted)),
-                      for (final id in scopeInfo.faint)
-                        if (data.taskById(id) != null)
-                          GestureDetector(
-                            onTap: () => showTaskSheet(
-                                context, store, data.taskById(id)!),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Container(
-                                  width: 9,
-                                  height: 9,
-                                  decoration: const BoxDecoration(
-                                    shape: BoxShape.circle,
-                                    color: Color(0xFFCFC8BA),
-                                  ),
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  data.taskById(id)!.text,
-                                  style: const TextStyle(
-                                      fontSize: 12, color: kMuted),
-                                ),
-                              ],
-                            ),
-                          ),
+                      for (final s in {
+                        for (final p in store.pendingProposals) (p.source, p.aiUnavailable),
+                      })
+                        SourceLabel(source: s.$1, aiUnavailable: s.$2),
+                      if (store.pendingProposals.any(
+                        (p) => p.source == 'rule' && p.aiUnavailable,
+                      ))
+                        TextButton(
+                          onPressed: () => showAboutChaos(context, store),
+                          child: const Text('設定で準備する'),
+                        ),
+                      FilledButton(
+                        onPressed: () {
+                          // 図にとどまる。見直しへは、知らせの中から任意で進む。
+                          store.acceptAllProposals();
+                          ScaffoldMessenger.of(context)
+                            ..hideCurrentSnackBar()
+                            ..showSnackBar(const SnackBar(content: Text('提案どおり置いたよ')));
+                        },
+                        child: const Text('全部その場所でいい'),
+                      ),
+                      TextButton(
+                        onPressed: () => store.dismissAllProposals(),
+                        child: const Text('全部今日は置かない'),
+                      ),
                     ],
                   ),
                 ),
-              ),
-            if (allDone)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 8),
-                child: Center(
-                  child: Text('今日はもう終わり',
-                      style: TextStyle(fontSize: 17, color: kInk)),
+              if (_relinkFromId != null)
+                _banner('次に触った玉へつなぐ', () {
+                  setState(() => _relinkFromId = null);
+                }),
+              if (_fixTaskId != null)
+                _banner('玉を長押しして、置き直してね', () {
+                  setState(() => _fixTaskId = null);
+                }),
+              if (store.loaded && (scopeInfo.scope.isNotEmpty || ghostIds.isNotEmpty))
+                GraphCanvas(
+                  embedded: true,
+                  reveal: MediaQuery.disableAnimationsOf(context) ? null : _reveal,
+                  store: store,
+                  scopeTaskIds: scopeInfo.scope,
+                  ghostTaskIds: ghostIds,
+                  relinkFromId: _relinkFromId,
+                  fixTaskId: _fixTaskId,
+                  onRelinkTarget: (target) {
+                    final from = _relinkFromId;
+                    setState(() => _relinkFromId = null);
+                    if (from != null) _doRelink(from, target);
+                  },
+                  onTapTask: _openTask,
+                  onTapGhost: (task, proposal) {
+                    showProposalSheet(
+                      context,
+                      store,
+                      task,
+                      proposal,
+                      onFix: () => setState(() => _fixTaskId = task.id),
+                    );
+                  },
                 ),
-              ),
-            _earlierDone(store, today),
-          ],
+              if (scopeInfo.faint.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 20),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text('この先', style: TextStyle(color: kMuted)),
+                      for (final task in active.where(
+                        (t) => scopeInfo.faint.contains(t.id),
+                      ))
+                        TextButton.icon(
+                          onPressed: () => _openTask(task),
+                          icon: const Icon(Icons.event_outlined),
+                          label: Text(
+                            '${task.dateHint!.month}/${task.dateHint!.day}  ${task.text}',
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              _earlierDone(store, today),
+            ],
+          ),
         );
       },
+    );
+  }
+
+  Widget _step(GraphData data, List<String> choices, int done) {
+    final index = math.max(0, choices.indexOf(_choice ?? ''));
+    final task = data.taskById(choices[index])!;
+    final children = {
+      for (final edge in data.edges)
+        if (edge.from == task.id) edge.to,
+    };
+    final next = data.tasks
+        .where((t) => children.contains(t.id) && t.status == TaskStatus.placed)
+        .firstOrNull;
+    final goal = data.goalById(task.goalId ?? '');
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
+      child: Material(
+        color: kAccent,
+        borderRadius: BorderRadius.circular(24),
+        clipBehavior: Clip.antiAlias,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            InkWell(
+              key: const ValueKey('first-step'),
+              onTap: () => _openTask(task),
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(18, 16, 12, 16),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            done == 0 ? 'まずは、ここから' : '今日は$done件完了。次の一歩',
+                            style: const TextStyle(color: Color(0xFFBFE6D8), fontSize: 14),
+                          ),
+                          const SizedBox(height: 5),
+                          Text(
+                            task.text,
+                            maxLines: 3,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 21,
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                          if (next != null || goal != null) ...[
+                            const SizedBox(height: 8),
+                            Text(
+                              next != null ? 'この先に「${next.text}」' : '「${goal!.name}」へ',
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(color: Colors.white, fontSize: 14),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    const Icon(Icons.chevron_right, color: Colors.white),
+                  ],
+                ),
+              ),
+            ),
+            if (choices.length > 1)
+              TextButton.icon(
+                style: TextButton.styleFrom(foregroundColor: Colors.white),
+                onPressed: () =>
+                    setState(() => _choice = choices[(index + 1) % choices.length]),
+                icon: const Icon(Icons.swap_horiz),
+                label: Text('別の一歩を見る  ${index + 1}/${choices.length}'),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _pause({
+    required bool due,
+    required bool future,
+    required bool resting,
+    required bool loose,
+    required int done,
+    required bool history,
+  }) {
+    final title = due
+        ? '先につながる言葉を確認しよう'
+        : done > 0
+        ? '今日はもう終わり'
+        : future
+        ? 'この先の予定があります'
+        : resting
+        ? '今日はひと休み'
+        : loose
+        ? '落とした言葉をつないでみよう'
+        : history
+        ? 'ここまでの道を振り返れます'
+        : '言葉をつなぐと、ここに道ができます';
+    return Padding(
+      padding: const EdgeInsets.all(20),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(title, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w600)),
+          if (done > 0) Text('今日、$done件を終えました。'),
+          if (resting) const Text('保留した言葉は明日また選べます。'),
+          if (widget.onCapture != null && !future && !resting && (loose || !history))
+            TextButton.icon(
+              onPressed: widget.onCapture,
+              icon: const Icon(Icons.arrow_downward),
+              label: Text(loose ? '落とした言葉を見る' : '最初の言葉を落とす'),
+            ),
+        ],
+      ),
     );
   }
 
@@ -1249,20 +1451,17 @@ class _GraphScreenState extends State<GraphScreen> {
   /// 進捗もキャンセルもなく最大10分スピナーだけが回っていた）。
   Widget _generatingRow(GenerationPhase phase) {
     final store = widget.store;
-    final progress =
-        phase == GenerationPhase.aiPreparing ? store.downloadProgress : null;
-    final percent =
-        progress != null ? '（${(progress * 100).round()}%）' : '';
+    final progress = phase == GenerationPhase.aiPreparing ? store.downloadProgress : null;
+    final percent = progress != null ? '（${(progress * 100).round()}%）' : '';
     // 由来が分かる前は AI と言わない。AI でつないでいるときだけ AI と言う。
     final text = switch (phase) {
-      GenerationPhase.aiPreparing =>
-        progress != null ? '準備しているよ$percent' : 'つないでいるよ',
+      GenerationPhase.aiPreparing => progress != null ? '準備しているよ$percent' : 'つないでいるよ',
       GenerationPhase.aiGenerating => 'AIがつないでいるよ',
       GenerationPhase.ruleGenerating => '並べているよ',
       GenerationPhase.idle => 'つないでいるよ',
     };
-    final canCancel = phase == GenerationPhase.aiPreparing ||
-        phase == GenerationPhase.aiGenerating;
+    final canCancel =
+        phase == GenerationPhase.aiPreparing || phase == GenerationPhase.aiGenerating;
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 2, 20, 6),
       child: Row(
@@ -1296,9 +1495,11 @@ class _GraphScreenState extends State<GraphScreen> {
       for (final task in store.data.tasks)
         if (task.status == TaskStatus.done &&
             task.doneDate != null &&
-            DateTime(task.doneDate!.year, task.doneDate!.month,
-                    task.doneDate!.day)
-                .isBefore(todayDate))
+            DateTime(
+              task.doneDate!.year,
+              task.doneDate!.month,
+              task.doneDate!.day,
+            ).isBefore(todayDate))
           task,
     ]..sort((a, b) => b.doneDate!.compareTo(a.doneDate!));
     if (earlier.isEmpty) return const SizedBox.shrink();
@@ -1309,9 +1510,7 @@ class _GraphScreenState extends State<GraphScreen> {
         children: [
           TextButton(
             onPressed: () => setState(() => _earlierOpen = !_earlierOpen),
-            child: Text(
-              _earlierOpen ? '前に終わったを閉じる' : '前に終わった ${earlier.length}',
-            ),
+            child: Text(_earlierOpen ? 'これまでの歩みを閉じる' : '前に終わった ${earlier.length}'),
           ),
           if (_earlierOpen)
             for (final task in earlier)
@@ -1321,9 +1520,15 @@ class _GraphScreenState extends State<GraphScreen> {
                   alignment: Alignment.centerLeft,
                 ),
                 onPressed: () => showTaskSheet(context, store, task),
-                child: Text(
-                  task.text,
-                  style: const TextStyle(color: kInk, fontSize: 16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '${task.doneDate!.month}月${task.doneDate!.day}日',
+                      style: const TextStyle(color: kMuted, fontSize: 13),
+                    ),
+                    Text(task.text, style: const TextStyle(color: kInk, fontSize: 16)),
+                  ],
                 ),
               ),
         ],
@@ -1341,15 +1546,11 @@ class _GraphScreenState extends State<GraphScreen> {
           Expanded(
             child: Text(text, style: const TextStyle(fontSize: 14, color: kInk)),
           ),
-          IconButton(
-            icon: const Icon(Icons.close, size: 18),
-            onPressed: onClose,
-          ),
+          IconButton(icon: const Icon(Icons.close, size: 18), onPressed: onClose),
         ],
       ),
     );
   }
-
 }
 
 /// つなぎ直しの実行。from の出線（手直しでないもの）が複数ある時は、
@@ -1360,9 +1561,7 @@ Future<void> relinkWithChooser(
   String fromId,
   TaskNode target,
 ) async {
-  final out = store.data.edges
-      .where((e) => e.from == fromId && !e.manual)
-      .toList();
+  final out = store.data.edges.where((e) => e.from == fromId && !e.manual).toList();
   if (out.length <= 1) {
     store.relink(fromId, target.id);
     return;
@@ -1406,6 +1605,7 @@ Future<void> relinkWithChooser(
 /// 状態確認（diagnose）／モデルを準備（prepareModel、進捗つき）／
 /// 生成を試す（verifyGeneration）。モデルのダウンロードは通常フロー
 /// では行わず、ここの「モデルを準備」からだけ行う。
+
 class _AiSettingsSection extends StatefulWidget {
   const _AiSettingsSection();
 
@@ -1758,17 +1958,23 @@ class GoalScreen extends StatelessWidget {
       listenable: store,
       builder: (context, _) {
         final data = store.data;
-        final goals = data.goals
-            .where((g) =>
-                g.status == GoalStatus.adopted ||
-                g.status == GoalStatus.achieved)
-            .toList()
-          ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+        final goals =
+            data.goals
+                .where(
+                  (g) => g.status == GoalStatus.adopted || g.status == GoalStatus.achieved,
+                )
+                .toList()
+              ..sort((a, b) => a.createdAt.compareTo(b.createdAt));
+        final done = data.tasks.where((t) => t.status == TaskStatus.done);
+        final today = done
+            .where((t) => t.doneDate != null && isSameDay(t.doneDate!, store.today()))
+            .length;
         return ListView(
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 24),
           children: [
             Row(
               children: [
+                if (Navigator.canPop(context)) const BackButton(),
                 const Expanded(
                   child: Text(
                     '道の名前',
@@ -1781,12 +1987,20 @@ class GoalScreen extends StatelessWidget {
                 ),
                 IconButton(
                   icon: const Icon(Icons.settings_outlined, color: kMuted),
-                    tooltip: '設定',
+                  tooltip: '設定',
                   onPressed: () => showAboutChaos(context, store),
                 ),
               ],
             ),
             const SizedBox(height: 4),
+            if (done.isNotEmpty)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 12),
+                child: Text(
+                  'すべての道で、これまでに${done.length}件完了。今日は$today件。',
+                  style: const TextStyle(color: kAccent, fontWeight: FontWeight.w600),
+                ),
+              ),
             if (data.goalProposal != null)
               _GoalProposalCard(store: store, proposal: data.goalProposal!),
             if (goals.isEmpty && data.goalProposal == null)
@@ -1875,6 +2089,9 @@ class _GoalRow extends StatelessWidget {
         .where((t) => t.goalId == goal.id && t.status != TaskStatus.unplaced)
         .map((t) => t.id)
         .toSet();
+    final completed = data.tasks
+        .where((t) => memberIds.contains(t.id) && t.status == TaskStatus.done)
+        .length;
     return InkWell(
       onTap: () {
         Navigator.of(context).push(
@@ -1891,9 +2108,12 @@ class _GoalRow extends StatelessWidget {
             Container(
               width: 44,
               height: 44,
-              decoration: const BoxDecoration(
-                shape: BoxShape.circle,
-                color: kAccent,
+              decoration: const BoxDecoration(shape: BoxShape.circle, color: kAccent),
+              child: Icon(
+                memberIds.isNotEmpty && completed == memberIds.length
+                    ? Icons.done_all
+                    : Icons.flag_outlined,
+                color: Colors.white,
               ),
             ),
             const SizedBox(width: 12),
@@ -1910,20 +2130,25 @@ class _GoalRow extends StatelessWidget {
                         ),
                       ),
                       IconButton(
-                        icon: const Icon(Icons.edit_outlined,
-                            size: 19, color: kMuted),
-                        visualDensity: VisualDensity.compact,
+                        icon: const Icon(Icons.edit_outlined, size: 19, color: kMuted),
+                        tooltip: '道の名前を編集',
                         onPressed: () async {
-                          final name =
-                              await showEditTextDialog(context, goal.name);
+                          final name = await showEditTextDialog(context, goal.name);
                           if (name != null) store.renameGoal(goal.id, name);
                         },
                       ),
                     ],
                   ),
+                  if (memberIds.isNotEmpty)
+                    LinearProgressIndicator(
+                      value: completed / memberIds.length,
+                      backgroundColor: kCardBg,
+                      color: kAccent,
+                      semanticsLabel: '完了した割合',
+                    ),
                   const SizedBox(height: 4),
                   Text(
-                    memberIds.isEmpty ? 'まだ言葉はないよ' : '${memberIds.length}件',
+                    memberIds.isEmpty ? 'まだ言葉はないよ' : '${memberIds.length}件のうち$completed件完了',
                     style: const TextStyle(fontSize: 13, color: kMuted),
                   ),
                 ],
@@ -2292,29 +2517,31 @@ class ConnectionReviewScreen extends StatelessWidget {
     );
   }
 
-  Widget _connectionRow(
-    BuildContext context,
-    GraphData data,
-    ReviewConnection conn,
-  ) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(vertical: 5),
-      child: Row(
+  Widget _connectionRow(BuildContext context, GraphData data, ReviewConnection conn) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(14, 12, 8, 2),
+      decoration: BoxDecoration(color: kWaitFill, borderRadius: BorderRadius.circular(18)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Expanded(
-            child: Text(
-              '${_labelOf(data, conn.fromRef)} → ${_labelOf(data, conn.toRef)}',
-              style: const TextStyle(fontSize: 15, color: kInk),
-            ),
+          Text(
+            '${_labelOf(data, conn.fromRef)} → ${_labelOf(data, conn.toRef)}',
+            style: const TextStyle(fontSize: 16, color: kInk),
           ),
-          if (!conn.implicit)
-            TextButton(
-              onPressed: () => _changeTarget(context, conn),
-              child: const Text('つなぎ先を変える'),
-            ),
-          TextButton(
-            onPressed: () => _removeConnection(context, conn),
-            child: const Text('外す'),
+          Wrap(
+            alignment: WrapAlignment.end,
+            children: [
+              if (!conn.implicit)
+                TextButton(
+                  onPressed: () => _changeTarget(context, conn),
+                  child: const Text('つなぎ先を変える'),
+                ),
+              TextButton(
+                onPressed: () => _removeConnection(context, conn),
+                child: const Text('外す'),
+              ),
+            ],
           ),
         ],
       ),
