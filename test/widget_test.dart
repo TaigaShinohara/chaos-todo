@@ -165,6 +165,7 @@ void main() {
     await tester.pumpWidget(wrap(GraphScreen(store: store)));
     await tester.pump();
 
+    await tester.ensureVisible(find.text('牛乳を買う').first);
     await tester.tap(find.text('牛乳を買う').first);
     await tester.pumpAndSettle();
     if (find.text('こう並べてみたよ').evaluate().isEmpty) {
@@ -199,6 +200,7 @@ void main() {
     await tester.pumpWidget(wrap(GraphScreen(store: store)));
     await tester.pump();
 
+    await tester.ensureVisible(find.text('牛乳を買う').first);
     await tester.tap(find.text('牛乳を買う').first);
     await tester.pumpAndSettle();
     if (find.text('こう並べてみたよ').evaluate().isEmpty) {
@@ -238,6 +240,7 @@ void main() {
     await tester.pumpWidget(wrap(GraphScreen(store: store)));
     await tester.pump();
 
+    await tester.ensureVisible(find.text('牛乳を買う').first);
     await tester.tap(find.text('牛乳を買う').first);
     await tester.pumpAndSettle();
     if (find.text('こう並べてみたよ').evaluate().isEmpty) {

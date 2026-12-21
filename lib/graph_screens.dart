@@ -19,6 +19,8 @@ export 'theme.dart'
 
 // ---------------------------------------------------------------------------
 // ---------------------------------------------------------------------------
+part 'journey_panels.dart';
+
 // 共通: 図のキャンバス（画面②と画面③のゴール詳細で共用）
 // v0.7.0〜: ツリーごとに縦のセクションへ分け、各ツリーは
 // 「上から下」のツリーレイアウトで描く。横スクロールはしない
@@ -206,7 +208,7 @@ class _TreeSectionState extends State<_TreeSection> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         // ゴールの玉が見出しを兼ねる。線のない言葉は玉だけにする。
-        if (!tree.hasGoal && !tree.isUnconnectedGroup) _sectionHeader(tree),
+
         SizedBox(
           height: layout.height,
           child: Stack(
@@ -214,6 +216,8 @@ class _TreeSectionState extends State<_TreeSection> {
               Positioned.fill(
                 child: CustomPaint(
                   painter: _TreeEdgePainter(
+                    references: {for(final e in tree.edges)
+                      if(!isGoalRef(e.from) && !data.requiresCompletion(e)) '${e.from}>${e.to}'},
                     rowHeight: rowHeight,
                     reveal: widget.reveal,
                     tree: tree,
@@ -236,34 +240,6 @@ class _TreeSectionState extends State<_TreeSection> {
           ),
         ),
       ],
-    );
-  }
-
-  Widget _sectionHeader(WorkflowTree tree) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(20, 14, 20, 0),
-      child: Row(
-        children: [
-          Icon(
-            Icons.circle_outlined,
-            size: 15,
-            color: kMuted,
-          ),
-          const SizedBox(width: 6),
-          Expanded(
-            child: Text(
-              tree.title,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 13.5,
-                fontWeight: FontWeight.w600,
-                color: kMuted,
-              ),
-            ),
-          ),
-        ],
-      ),
     );
   }
 
@@ -501,6 +477,7 @@ class _TreeEdgePainter extends CustomPainter {
     required this.ghostTaskIds,
     required this.ghostEdgeKeys,
     required this.rowHeight,
+    required this.references,
     required this.centerOf,
     required this.reveal,
   }) : super(repaint: reveal);
@@ -511,6 +488,7 @@ class _TreeEdgePainter extends CustomPainter {
   final Set<String> ghostTaskIds;
   final Set<String> ghostEdgeKeys;
   final double rowHeight;
+  final Set<String> references;
   final Offset Function(String) centerOf;
 
   @override
@@ -535,7 +513,7 @@ class _TreeEdgePainter extends CustomPainter {
       final b = centerOf(to);
       if (a == Offset.zero || b == Offset.zero) continue;
       final dashed =
-          ghostEdgeKeys.contains('$from>$to') ||
+          references.contains('$from>$to') || ghostEdgeKeys.contains('$from>$to') ||
           ghostTaskIds.contains(from) ||
           ghostTaskIds.contains(to);
       final paint = dashed ? faint : solid;
@@ -741,11 +719,11 @@ EdgeInsets _sheetPadding(BuildContext context) {
 Future<String?> showTaskSheet(
   BuildContext context,
   GraphStore store,
-  TaskNode task,
-) {
+  TaskNode task, {
+  bool allowRelink = true,
+}) {
   final isUnplaced = task.status == TaskStatus.unplaced;
-  final goal =
-      task.goalId == null ? null : store.data.goalById(task.goalId!);
+  final goal = task.goalId == null ? null : store.data.goalById(task.goalId!);
   final source = isUnplaced ? null : placementSourceOf(store, task);
   return showModalBottomSheet<String>(
     context: context,
@@ -760,23 +738,24 @@ Future<String?> showTaskSheet(
             Text(task.text, style: const TextStyle(fontSize: 20, color: kInk)),
             if (goal != null) ...[
               const SizedBox(height: 6),
-              Text(goal.name,
-                  style: const TextStyle(fontSize: 14, color: kMuted)),
+              Text(goal.name, style: const TextStyle(fontSize: 14, color: kMuted)),
             ],
+            for (final edge in store.data.edges)
+              if (edge.to == task.id && !isGoalRef(edge.from))
+                Padding(
+                  padding: const EdgeInsets.only(top: 8),
+                  child: Text(_relationship(store.data, edge)),
+                ),
             if (task.reason != null) ...[
               const SizedBox(height: 6),
-              Text(task.reason!,
-                  style: const TextStyle(fontSize: 14, color: kMuted)),
+              Text(task.reason!, style: const TextStyle(fontSize: 14, color: kMuted)),
             ],
             if (source != null) ...[
               const SizedBox(height: 8),
               Align(
                 alignment: Alignment.centerLeft,
                 child: source == 'user'
-                    ? const _PlacedByLabel(
-                        text: '自分で置いたよ',
-                        icon: Icons.pan_tool_outlined,
-                      )
+                    ? const _PlacedByLabel(text: '自分で置いたよ', icon: Icons.pan_tool_outlined)
                     : SourceLabel(
                         source: source,
                         // 注記は「この配置が作られた時点」の記録で出す
@@ -794,11 +773,13 @@ Future<String?> showTaskSheet(
                 },
                 child: Text(task.status == TaskStatus.done ? '戻す' : '終わった'),
               ),
-            if (!isUnplaced)
-              _quietSheetButton(
-                '置き直す',
-                () => Navigator.of(sheetContext).pop('relink'),
-              ),
+            if (isUnplaced)
+              _quietSheetButton(task.memo ? '整理する言葉に戻す' : 'メモとして残す', () {
+                store.setMemo(task, !task.memo);
+                Navigator.of(sheetContext).pop();
+              }),
+            if (!isUnplaced && allowRelink)
+              _quietSheetButton('置き直す', () => Navigator.of(sheetContext).pop('relink')),
             _quietSheetButton('編集', () async {
               final nav = Navigator.of(sheetContext);
               final text = await showEditTextDialog(context, task.text);
@@ -834,6 +815,7 @@ Widget _quietSheetButton(String label, VoidCallback onPressed) {
 }
 
 /// 「自分で置いたよ」の小さいラベル（生成元表示の user 版）。
+
 class _PlacedByLabel extends StatelessWidget {
   const _PlacedByLabel({required this.text, required this.icon});
   final String text;
@@ -889,7 +871,11 @@ String _placementSentence(GraphStore store, TaskNode task, Proposal proposal) {
     final next = nameOf(proposal.before.first);
     if (next.isNotEmpty) return '「$next」の前に置いたよ';
   }
-  return '「${task.text}」の置き場所を考えたよ';
+  final goal = store.data.goalById(proposal.goalId ?? '');
+  if (goal != null) return '「${goal.name}」にまとめます';
+  final date = task.dateHint;
+  if (date != null) return '${date.month}月${date.day}日から、ひとつの候補にします';
+  return 'ほかの言葉とはつながず、一歩の候補にします';
 }
 
 /// AI提案の確認シート（3択）。
@@ -906,52 +892,56 @@ Future<void> showProposalSheet(
     isScrollControlled: true,
     builder: (context) => SingleChildScrollView(
       child: Padding(
-      padding: _sheetPadding(context),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          const Text('こう並べてみたよ',
-              style: TextStyle(fontSize: 16, color: kMuted)),
-          const SizedBox(height: 6),
-          Text(_placementSentence(store, task, proposal),
-              style: const TextStyle(fontSize: 18, color: kInk)),
-          if (proposal.reason.isNotEmpty) ...[
-            const SizedBox(height: 6),
-            Text(proposal.reason,
-                style: const TextStyle(fontSize: 14, color: kMuted)),
-          ],
-          const SizedBox(height: 8),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: SourceLabel(
-              source: proposal.source,
-              aiUnavailable: proposal.aiUnavailable,
+        padding: _sheetPadding(context),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              task.text,
+              style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 20),
             ),
-          ),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: () {
-              store.acceptProposal(proposal);
+            const Text('こう並べてみたよ', style: TextStyle(fontSize: 16, color: kMuted)),
+            const SizedBox(height: 6),
+            Text(
+              _placementSentence(store, task, proposal),
+              style: const TextStyle(fontSize: 18, color: kInk),
+            ),
+            if (proposal.reason.isNotEmpty) ...[
+              const SizedBox(height: 6),
+              Text(proposal.reason, style: const TextStyle(fontSize: 14, color: kMuted)),
+            ],
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: SourceLabel(
+                source: proposal.source,
+                aiUnavailable: proposal.aiUnavailable,
+              ),
+            ),
+            const SizedBox(height: 16),
+            FilledButton(
+              onPressed: () {
+                store.acceptProposal(proposal);
+                Navigator.of(context).pop();
+              },
+              child: const Text('その場所でいい'),
+            ),
+            if (onShowGraph != null)
+              _quietSheetButton('道で見る', () {
+                Navigator.of(context).pop();
+                onShowGraph();
+              }),
+            _quietSheetButton('直す', () {
               Navigator.of(context).pop();
-            },
-            child: const Text('その場所でいい'),
-          ),
-          if (onShowGraph != null)
-            _quietSheetButton('道で見る', () {
-              Navigator.of(context).pop();
-              onShowGraph();
+              onFix();
             }),
-          _quietSheetButton('直す', () {
-            Navigator.of(context).pop();
-            onFix();
-          }),
-          _quietSheetButton('今日は置かない', () {
-            store.rejectProposal(proposal);
-            Navigator.of(context).pop();
-          }),
-        ],
-      ),
+            _quietSheetButton('今日は置かない', () {
+              store.rejectProposal(proposal);
+              Navigator.of(context).pop();
+            }),
+          ],
+        ),
       ),
     ),
   );
@@ -979,10 +969,7 @@ Future<String?> showEditTextDialog(BuildContext context, String initial) {
         ),
       ),
       actions: [
-        TextButton(
-          onPressed: () => Navigator.of(context).pop(),
-          child: const Text('やめる'),
-        ),
+        TextButton(onPressed: () => Navigator.of(context).pop(), child: const Text('やめる')),
         FilledButton(
           onPressed: () => Navigator.of(context).pop(controller.text),
           child: const Text('保存'),
@@ -1002,10 +989,7 @@ void deleteTaskWithUndo(BuildContext context, GraphStore store, TaskNode task) {
     SnackBar(
       content: const Text('消したよ'),
       duration: const Duration(seconds: 5),
-      action: SnackBarAction(
-        label: '戻す',
-        onPressed: () => store.restoreTask(removed),
-      ),
+      action: SnackBarAction(label: '戻す', onPressed: () => store.restoreTask(removed)),
     ),
   );
 }
@@ -1108,7 +1092,9 @@ class _GraphScreenState extends State<GraphScreen> with SingleTickerProviderStat
           for (final p in store.pendingProposals)
             if (data.taskById(p.taskId)?.status == TaskStatus.unplaced) p.taskId,
         };
-        final hasUnplaced = data.tasks.any((t) => t.status == TaskStatus.unplaced);
+        final hasUnplaced = data.tasks.any(
+          (t) => !t.memo && t.status == TaskStatus.unplaced,
+        );
         final doneToday = data.tasks
             .where(
               (t) =>
@@ -1125,7 +1111,7 @@ class _GraphScreenState extends State<GraphScreen> with SingleTickerProviderStat
         final resting =
             hasUnplaced &&
             data.tasks
-                .where((t) => t.status == TaskStatus.unplaced)
+                .where((t) => !t.memo && t.status == TaskStatus.unplaced)
                 .every(
                   (t) =>
                       t.proposalRejectedAt != null &&
@@ -1170,7 +1156,7 @@ class _GraphScreenState extends State<GraphScreen> with SingleTickerProviderStat
                           ),
                         ),
                       ),
-                      child: const Text('道の名前'),
+                      child: const Text('歩みと道の名前'),
                     ),
                     if (data.tasks.any(
                       (t) => t.status == TaskStatus.placed || t.status == TaskStatus.done,
@@ -1197,7 +1183,36 @@ class _GraphScreenState extends State<GraphScreen> with SingleTickerProviderStat
                   done: doneToday,
                   history: data.tasks.any((t) => t.status == TaskStatus.done),
                 ),
-              if (data.goalProposal != null && !editing && ghostIds.isEmpty)
+              if (normal) ...[
+                for (final edge in data.edges)
+                  if (data.requiresCompletion(edge) &&
+                      data.taskById(edge.to)?.status == TaskStatus.placed &&
+                      data.taskById(edge.from) != null &&
+                      (data.taskById(edge.from)!.status == TaskStatus.unplaced ||
+                          (choices.isEmpty &&
+                              data.taskById(edge.from)!.status != TaskStatus.done &&
+                              data.taskById(edge.from)!.dateHint?.isAfter(today) == true)))
+                    _Waiting(store, edge, widget.onCapture),
+                if (data.edges.any(
+                  (e) =>
+                      !isGoalRef(e.from) &&
+                      !data.requiresCompletion(e) &&
+                      scopeInfo.scope.contains(e.to),
+                ))
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(20, 6, 20, 8),
+                    child: Text(
+                      '点線は参考の順番。実線で結んだ作業は前から順に。',
+                      style: TextStyle(fontSize: 14, color: kMuted),
+                    ),
+                  ),
+              ],
+              if (!store.generating && store.skipped > 0)
+                Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: Text('提案のなかった${store.skipped}件は「落とす」に残しました。'),
+                ),
+              if (data.goalProposal != null && !editing)
                 _GoalNameKnot(store: store, proposal: data.goalProposal!),
               if (store.generating) _generatingRow(store.generationPhase),
               if (!store.generating &&
@@ -1210,58 +1225,11 @@ class _GraphScreenState extends State<GraphScreen> with SingleTickerProviderStat
                   ),
                 ),
               if (!store.generating && ghostIds.isNotEmpty && !editing)
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: TextButton.icon(
-                    icon: const Icon(Icons.radio_button_unchecked),
-                    onPressed: () {
-                      final task = data.taskById(ghostIds.first)!;
-                      showProposalSheet(
-                        context,
-                        store,
-                        task,
-                        store.pendingProposalFor(task.id)!,
-                        onFix: () => setState(() => _fixTaskId = task.id),
-                      );
-                    },
-                    label: Text('仮置き${ghostIds.length}件をひとつずつ見る'),
-                  ),
-                ),
-              if (!store.generating && store.pendingProposals.isNotEmpty && !editing)
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(20, 0, 20, 4),
-                  child: Wrap(
-                    spacing: 6,
-                    runSpacing: 4,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      for (final s in {
-                        for (final p in store.pendingProposals) (p.source, p.aiUnavailable),
-                      })
-                        SourceLabel(source: s.$1, aiUnavailable: s.$2),
-                      if (store.pendingProposals.any(
-                        (p) => p.source == 'rule' && p.aiUnavailable,
-                      ))
-                        TextButton(
-                          onPressed: () => showAboutChaos(context, store),
-                          child: const Text('設定で準備する'),
-                        ),
-                      FilledButton(
-                        onPressed: () {
-                          // 図にとどまる。見直しへは、知らせの中から任意で進む。
-                          store.acceptAllProposals();
-                          ScaffoldMessenger.of(context)
-                            ..hideCurrentSnackBar()
-                            ..showSnackBar(const SnackBar(content: Text('提案どおり置いたよ')));
-                        },
-                        child: const Text('全部その場所でいい'),
-                      ),
-                      TextButton(
-                        onPressed: () => store.dismissAllProposals(),
-                        child: const Text('全部今日は置かない'),
-                      ),
-                    ],
-                  ),
+                _ProposalReview(
+                  store,
+                  ghostIds,
+                  (id) => setState(() => _fixTaskId = id),
+                  _reveal,
                 ),
               if (_relinkFromId != null)
                 _banner('次に触った玉へつなぐ', () {
@@ -1329,11 +1297,22 @@ class _GraphScreenState extends State<GraphScreen> with SingleTickerProviderStat
     final task = data.taskById(choices[index])!;
     final children = {
       for (final edge in data.edges)
-        if (edge.from == task.id) edge.to,
+        if (edge.from == task.id && data.requiresCompletion(edge)) edge.to,
     };
     final next = data.tasks
         .where((t) => children.contains(t.id) && t.status == TaskStatus.placed)
         .firstOrNull;
+    final otherParents = next == null
+        ? 0
+        : data.edges
+              .where(
+                (edge) =>
+                    edge.to == next.id &&
+                    edge.from != task.id &&
+                    data.requiresCompletion(edge) &&
+                    data.taskById(edge.from)?.status != TaskStatus.done,
+              )
+              .length;
     final goal = data.goalById(task.goalId ?? '');
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 14),
@@ -1373,7 +1352,11 @@ class _GraphScreenState extends State<GraphScreen> with SingleTickerProviderStat
                           if (next != null || goal != null) ...[
                             const SizedBox(height: 8),
                             Text(
-                              next != null ? 'この先に「${next.text}」' : '「${goal!.name}」へ',
+                              next != null
+                                  ? (otherParents > 0
+                                        ? 'ほか$otherParents件も終えると「${next.text}」'
+                                        : 'この先に「${next.text}」')
+                                  : '「${goal!.name}」へ',
                               maxLines: 2,
                               overflow: TextOverflow.ellipsis,
                               style: const TextStyle(color: Colors.white, fontSize: 14),
@@ -1410,15 +1393,17 @@ class _GraphScreenState extends State<GraphScreen> with SingleTickerProviderStat
     required bool history,
   }) {
     final title = due
-        ? '先につながる言葉を確認しよう'
+        ? '先に終える作業があります'
         : done > 0
-        ? '今日はもう終わり'
+        ? (loose && !resting ? '今日の道はここまで' : '今日はもう終わり')
         : future
         ? 'この先の予定があります'
         : resting
         ? '今日はひと休み'
         : loose
         ? '落とした言葉をつないでみよう'
+        : widget.store.tasks.any((t) => t.memo) && !history
+        ? 'メモは「落とす」に残しています'
         : history
         ? 'ここまでの道を振り返れます'
         : '言葉をつなぐと、ここに道ができます';
@@ -1430,7 +1415,10 @@ class _GraphScreenState extends State<GraphScreen> with SingleTickerProviderStat
           Text(title, style: const TextStyle(fontSize: 21, fontWeight: FontWeight.w600)),
           if (done > 0) Text('今日、$done件を終えました。'),
           if (resting) const Text('保留した言葉は明日また選べます。'),
-          if (widget.onCapture != null && !future && !resting && (loose || !history))
+          if (widget.onCapture != null &&
+              !future &&
+              !resting &&
+              (loose || (!history && widget.store.tasks.isEmpty)))
             TextButton.icon(
               onPressed: widget.onCapture,
               icon: const Icon(Icons.arrow_downward),
@@ -1447,8 +1435,7 @@ class _GraphScreenState extends State<GraphScreen> with SingleTickerProviderStat
 
   /// 生成中表示。軽いスピナー＋今どの段階かを一言で（過剰な演出はしない）。
   /// 準備中（モデルのダウンロード待ち）は進捗を正直に出し、「やめる」で
-  /// 待ちを打ち切ってルールベースへ進めるようにする（中-3。以前は
-  /// 進捗もキャンセルもなく最大10分スピナーだけが回っていた）。
+  /// 今回の整理を終了し、遅れて届いた結果も破棄する。
   Widget _generatingRow(GenerationPhase phase) {
     final store = widget.store;
     final progress = phase == GenerationPhase.aiPreparing ? store.downloadProgress : null;
@@ -1460,8 +1447,7 @@ class _GraphScreenState extends State<GraphScreen> with SingleTickerProviderStat
       GenerationPhase.ruleGenerating => '並べているよ',
       GenerationPhase.idle => 'つないでいるよ',
     };
-    final canCancel =
-        phase == GenerationPhase.aiPreparing || phase == GenerationPhase.aiGenerating;
+    final canCancel = phase != GenerationPhase.idle;
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 2, 20, 6),
       child: Row(
@@ -1477,10 +1463,17 @@ class _GraphScreenState extends State<GraphScreen> with SingleTickerProviderStat
             ),
           ),
           const SizedBox(width: 8),
-          Text(text, style: const TextStyle(fontSize: 13.5, color: kMuted)),
+          Expanded(
+            child: Text(text, style: const TextStyle(fontSize: 13.5, color: kMuted)),
+          ),
           if (canCancel)
             TextButton(
-              onPressed: () => store.cancelGeneration(),
+              onPressed: () {
+                store.cancelGeneration();
+                ScaffoldMessenger.of(
+                  context,
+                ).showSnackBar(const SnackBar(content: Text('整理をやめました。言葉は「落とす」に残っています。')));
+              },
               child: const Text('やめる', style: TextStyle(fontSize: 13)),
             ),
         ],
@@ -1856,8 +1849,7 @@ class _GoalNameKnot extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 4, 20, 8),
       child: Semantics(
         button: true,
-        label: '道の名前の提案、${proposal.name}',
-        excludeSemantics: true,
+        label: '目的の提案を開く',
         child: InkWell(
           onTap: () => _open(context),
           borderRadius: BorderRadius.circular(kScrapRadius),
@@ -1865,19 +1857,32 @@ class _GoalNameKnot extends StatelessWidget {
             padding: const EdgeInsets.symmetric(vertical: 8),
             child: Row(
               children: [
-                Container(
-                  width: 36,
-                  height: 36,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    border: Border.all(color: kMuted, width: 1.5),
-                  ),
-                ),
+                const Icon(Icons.label_outline, color: kAccent),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: Text(
-                    proposal.name,
-                    style: const TextStyle(fontSize: 17, color: kInk),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'この${proposal.taskIds.length}件、同じ目的かも',
+                        style: const TextStyle(color: kMuted, fontSize: 14),
+                      ),
+                      Text(
+                        proposal.name,
+                        style: const TextStyle(
+                          fontSize: 18,
+                          fontWeight: FontWeight.bold,
+                          color: kAccent,
+                        ),
+                      ),
+                      const Text(
+                        '名前を確認・変更  ›',
+                        style: TextStyle(
+                          color: kAccent,
+                          decoration: TextDecoration.underline,
+                        ),
+                      ),
+                    ],
                   ),
                 ),
               ],
@@ -1903,17 +1908,12 @@ class _GoalNameKnot extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              const Text('新しいゴールかも',
-                  style: TextStyle(fontSize: 14, color: kMuted)),
+              const Text('新しいゴールかも', style: TextStyle(fontSize: 14, color: kMuted)),
               const SizedBox(height: 6),
-              Text('「${proposal.name}」',
-                  style: const TextStyle(fontSize: 20, color: kInk)),
+              Text('「${proposal.name}」', style: const TextStyle(fontSize: 20, color: kInk)),
               if (names.isNotEmpty) ...[
                 const SizedBox(height: 8),
-                Text(
-                  names.join('、'),
-                  style: const TextStyle(fontSize: 15, color: kInk),
-                ),
+                Text(names.join('、'), style: const TextStyle(fontSize: 15, color: kInk)),
               ],
               const SizedBox(height: 8),
               Align(
@@ -1931,6 +1931,12 @@ class _GoalNameKnot extends StatelessWidget {
                 },
                 child: const Text('採用'),
               ),
+              _quietSheetButton('名前を変えて採用', () async {
+                final name = await showEditTextDialog(sheetContext, proposal.name);
+                if (!sheetContext.mounted || name == null || name.trim().isEmpty) return;
+                store.acceptGoalProposal(name: name);
+                Navigator.of(sheetContext).pop();
+              }),
               _quietSheetButton('今回はやめる', () {
                 store.rejectGoalProposal();
                 Navigator.of(sheetContext).pop();
@@ -1977,7 +1983,7 @@ class GoalScreen extends StatelessWidget {
                 if (Navigator.canPop(context)) const BackButton(),
                 const Expanded(
                   child: Text(
-                    '道の名前',
+                    '歩みと道の名前',
                     style: TextStyle(
                       fontSize: 18,
                       fontWeight: FontWeight.w600,
@@ -2003,7 +2009,16 @@ class GoalScreen extends StatelessWidget {
               ),
             if (data.goalProposal != null)
               _GoalProposalCard(store: store, proposal: data.goalProposal!),
-            if (goals.isEmpty && data.goalProposal == null)
+            if (data.laterGoals.isNotEmpty) ...[
+              const Text('あとで考える目的', style: TextStyle(fontWeight: FontWeight.bold)),
+              for (final saved in data.laterGoals)
+                ListTile(
+                  title: Text(saved.name),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => store.revisitGoal(saved),
+                ),
+            ],
+            if (goals.isEmpty && data.goalProposal == null && data.laterGoals.isEmpty)
               const Padding(
                 padding: EdgeInsets.only(top: 32),
                 child: Center(
@@ -2015,6 +2030,7 @@ class GoalScreen extends StatelessWidget {
                 ),
               ),
             for (final goal in goals) _GoalRow(store: store, goal: goal),
+            _Footprints(store),
           ],
         );
       },
@@ -2038,28 +2054,22 @@ class _GoalProposalCard extends StatelessWidget {
     return Container(
       margin: const EdgeInsets.only(bottom: 16),
       padding: const EdgeInsets.fromLTRB(16, 14, 16, 10),
-      decoration: BoxDecoration(
-        color: kCardBg,
-        borderRadius: BorderRadius.circular(14),
-      ),
+      decoration: BoxDecoration(color: kCardBg, borderRadius: BorderRadius.circular(14)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          const Text('新しいゴールかも',
-              style: TextStyle(fontSize: 13, color: kMuted)),
+          const Text('新しいゴールかも', style: TextStyle(fontSize: 13, color: kMuted)),
           const SizedBox(height: 4),
-          Text('「${proposal.name}」で まとめてみたよ',
-              style: const TextStyle(fontSize: 17, color: kInk)),
+          Text(
+            '「${proposal.name}」で まとめてみたよ',
+            style: const TextStyle(fontSize: 17, color: kInk),
+          ),
           if (names.isNotEmpty) ...[
             const SizedBox(height: 6),
-            Text(names.join('、'),
-                style: const TextStyle(fontSize: 15, color: kInk)),
+            Text(names.join('、'), style: const TextStyle(fontSize: 15, color: kInk)),
           ],
           const SizedBox(height: 8),
-          SourceLabel(
-            source: proposal.source,
-            aiUnavailable: proposal.aiUnavailable,
-          ),
+          SourceLabel(source: proposal.source, aiUnavailable: proposal.aiUnavailable),
           const SizedBox(height: 8),
           SizedBox(
             width: double.infinity,
@@ -2068,6 +2078,12 @@ class _GoalProposalCard extends StatelessWidget {
               child: const Text('採用'),
             ),
           ),
+          _quietSheetButton('名前を変えて採用', () async {
+            final name = await showEditTextDialog(context, proposal.name);
+            if (context.mounted && name != null && name.trim().isNotEmpty) {
+              store.acceptGoalProposal(name: name);
+            }
+          }),
           _quietSheetButton('今回はやめる', () => store.rejectGoalProposal()),
           _quietSheetButton('後で', () => store.laterGoalProposal()),
         ],
@@ -2085,10 +2101,7 @@ class _GoalRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final data = store.data;
-    final memberIds = data.tasks
-        .where((t) => t.goalId == goal.id && t.status != TaskStatus.unplaced)
-        .map((t) => t.id)
-        .toSet();
+    final memberIds = data.members(goal.id).map((t) => t.id).toSet();
     final completed = data.tasks
         .where((t) => memberIds.contains(t.id) && t.status == TaskStatus.done)
         .length;
@@ -2375,7 +2388,7 @@ class _GoalDetailScreenState extends State<GoalDetailScreen> {
             ),
             TextButton(
               onPressed: () => Navigator.of(context).pop(),
-              child: const Text('今日は置かない'),
+              child: const Text('閉じる'),
             ),
           ],
         ),
@@ -2685,7 +2698,7 @@ class ConnectionReviewScreen extends StatelessWidget {
     _showUndoSnackBar(
       context,
       'つなぎ先を変えました',
-      () => store.restoreEdgeEndpoints(edgeId, old.from, old.to),
+      () => store.restoreEdgeEndpoints(edgeId, old.from, old.to, manual:old.manual),
     );
   }
 

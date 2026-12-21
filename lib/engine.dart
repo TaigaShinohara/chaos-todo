@@ -74,7 +74,7 @@ List<TaskNode> proposalTargets(GraphData data, DateTime today,
   };
   final t = dateOnly(today);
   final list = data.tasks.where((task) {
-    if (task.status != TaskStatus.unplaced) return false;
+    if (task.memo || task.status != TaskStatus.unplaced) return false;
     if (onlyIds != null && !onlyIds.contains(task.id)) return false;
     if (pending.contains(task.id)) return false;
     final r = task.proposalRejectedAt;
@@ -173,7 +173,7 @@ const int kReasonMaxLength = 30;
   for (final d in output.placements) {
     final task = data.taskById(d.taskId);
     // 存在しない／未配置でない／手直し済みのタスクは提案対象にできない。
-    if (task == null || task.status != TaskStatus.unplaced || task.manual) {
+    if (task == null || task.memo || task.status != TaskStatus.unplaced || task.manual) {
       continue;
     }
     // 生成対象外のタスク／既に未確認の提案があるタスクへの提案は落とす。
@@ -237,7 +237,7 @@ const int kReasonMaxLength = 30;
     } else {
       for (final id in goalProposal.taskIds) {
         final t = data.taskById(id);
-        if (t == null || t.status != TaskStatus.unplaced) {
+        if (t == null || t.memo || t.status != TaskStatus.unplaced) {
           goalProposal = null;
           break;
         }
@@ -271,84 +271,86 @@ const int kReasonMaxLength = 30;
   return (placements: cleaned, goalProposal: goalProposal);
 }
 
+const themes = {
+  '作業部屋を整える': ['机', '照明', '配線', '椅子', 'デスク', 'モニター'],
+  '引っ越しの準備': ['引っ越し', '引越', '転出届', '荷造り', '新居', '段ボール'],
+  '旅の準備': ['ホテル', '航空券', 'パスポート', '観光地', '宿泊', '旅程'],
+  'アプリを公開する': ['ストア', 'スクリーンショット', 'アイコン', '審査に出', 'リリース'],
+};
+const _generic = {
+  '今日',
+  '明日',
+  '明後日',
+  'する',
+  'したい',
+  '買う',
+  '調べる',
+  '行く',
+  '見る',
+  'やる',
+  '予約',
+  '確認',
+  '準備',
+};
+
+bool matchesGoal(String name, String text) {
+  final words = themes[name] ?? keywordsOf(name).where((w) => !_generic.contains(w));
+  return words.any(text.contains);
+}
+
 /// ルールベースエンジン（v0.2.0 の資産: 日付判定・作成順・キーワード一致）。
 class RuleBasedEngine implements PlacementEngine {
   const RuleBasedEngine();
 
   @override
-  Future<EngineOutput?> generate(GraphData data, DateTime today,
-      [Set<String>? onlyIds]) async {
+  Future<EngineOutput?> generate(
+    GraphData data,
+    DateTime today, [
+    Set<String>? onlyIds,
+  ]) async {
     final targets = proposalTargets(data, today, onlyIds: onlyIds);
     final placements = <PlacementDraft>[];
 
-    // 道の先端: 配置済みで、配置済みの子を持たない未完了タスクのうち最も深いもの。
-    String? frontier = _frontier(data);
-
-    String? previous;
+    // 同じ目的を持つことと、順番に取り組むことは別。
     for (final task in targets) {
-      final goalId = _matchGoal(data, task);
-      final after = <String>[
-        ?previous,
-        if (previous == null) ?frontier,
-      ];
-      final reason = goalId != null
-          ? '「${data.goalById(goalId)!.name}」に合いそうだから'
-          : (task.dateHint != null ? '日付から置いたよ' : '入れた順に置いたよ');
-      placements.add(PlacementDraft(
-        taskId: task.id,
-        goalId: goalId,
-        after: after,
-        reason: reason,
-      ));
-      previous = task.id;
+      final goalId = task.goalId ?? _matchGoal(data, task);
+      placements.add(
+        PlacementDraft(
+          taskId: task.id,
+          goalId: goalId,
+          reason: goalId != null
+              ? '「${data.goalById(goalId)?.name}」に関連'
+              : task.dateHint == null
+              ? '好きな順で始められます'
+              : '日付に合わせて候補に出します',
+        ),
+      );
     }
-
     return EngineOutput(
       placements: placements,
-      goalProposal: _goalProposal(data, targets, today),
+      goalProposal: _goalProposal(
+        data,
+        targets.where((t) => t.goalId == null && _matchGoal(data, t) == null).toList(),
+        today,
+      ),
     );
-  }
-
-  String? _frontier(GraphData data) {
-    final placedIds = <String>{
-      for (final t in data.tasks)
-        if (t.status == TaskStatus.placed) t.id,
-    };
-    if (placedIds.isEmpty) return null;
-    final hasPlacedChild = <String>{
-      for (final e in data.edges)
-        if (placedIds.contains(e.from) && placedIds.contains(e.to)) e.from,
-    };
-    final ends = placedIds.difference(hasPlacedChild).toList();
-    ends.sort((a, b) {
-      final ta = data.taskById(a)!;
-      final tb = data.taskById(b)!;
-      final c = tb.createdAt.compareTo(ta.createdAt);
-      return c != 0 ? c : a.compareTo(b);
-    });
-    return ends.isEmpty ? null : ends.first;
   }
 
   String? _matchGoal(GraphData data, TaskNode task) {
     for (final g in data.goals) {
       if (g.status != GoalStatus.adopted) continue;
-      for (final word in keywordsOf(g.name)) {
-        if (task.text.contains(word)) return g.id;
-      }
+      if (matchesGoal(g.name, task.text)) return g.id;
     }
     return null;
   }
 
-  GoalProposalDraft? _goalProposal(
-    GraphData data,
-    List<TaskNode> targets,
-    DateTime today,
-  ) {
+  GoalProposalDraft? _goalProposal(GraphData data, List<TaskNode> targets, DateTime today) {
     if (data.goalProposal != null || targets.length < 2) return null;
     // 2件以上のタスクに共通するキーワードを探す。
     final counts = <String, Set<String>>{};
     for (final t in targets) {
       for (final word in keywordsOf(t.text).toSet()) {
+        if (_generic.contains(word)) continue;
         counts.putIfAbsent(word, () => {}).add(t.id);
       }
     }
@@ -359,10 +361,27 @@ class RuleBasedEngine implements PlacementEngine {
           (entry.value.length == bestCount &&
               best != null &&
               (entry.key.length > best.length ||
-                  (entry.key.length == best.length &&
-                      entry.key.compareTo(best) < 0)))) {
+                  (entry.key.length == best.length && entry.key.compareTo(best) < 0)))) {
         best = entry.key;
         bestCount = entry.value.length;
+      }
+    }
+    // 少なくとも2種類の手掛かりがあるときだけ。採用は本人に委ねる。
+    if (best == null) {
+      for (final theme in themes.entries) {
+        final hits = <String>{};
+        final ids = <String>{};
+        for (final t in targets) {
+          for (final word in theme.value.where(t.text.contains)) {
+            hits.add(word);
+            ids.add(t.id);
+          }
+        }
+        if (hits.length >= 2 && ids.length > bestCount) {
+          best = theme.key;
+          bestCount = ids.length;
+          counts[best] = ids;
+        }
       }
     }
     if (best == null) return null;
@@ -380,7 +399,7 @@ class RuleBasedEngine implements PlacementEngine {
     return GoalProposalDraft(
       name: best,
       taskIds: ids,
-      reason: '同じ言葉が多かったから',
+      reason: themes.containsKey(best) ? '同じ目的に向かう言葉かもしれません' : '「$best」が共通しています',
     );
   }
 }

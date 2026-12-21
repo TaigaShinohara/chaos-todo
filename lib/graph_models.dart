@@ -33,6 +33,7 @@ class TaskNode {
     this.status = TaskStatus.unplaced,
     this.goalId,
     this.dateHint,
+    this.memo = false,
     this.manual = false,
     this.manualDepth,
     this.manualOrder,
@@ -48,6 +49,7 @@ class TaskNode {
   String text;
   final DateTime createdAt;
   TaskStatus status;
+  bool memo;
   String? goalId;
   DateTime? dateHint;
 
@@ -79,6 +81,7 @@ class TaskNode {
   Map<String, dynamic> toJson() => {
         'id': id,
         'text': text,
+        'memo': memo,
         'createdAt': createdAt.toIso8601String(),
         'status': status.name,
         'goalId': goalId,
@@ -99,6 +102,7 @@ class TaskNode {
     return TaskNode(
       id: j['id'] as String,
       text: j['text'] as String,
+      memo: j['memo'] == true,
       createdAt: DateTime.parse(j['createdAt'] as String),
       status: TaskStatus.values.firstWhere(
         (e) => e.name == (j['status'] as String? ?? 'unplaced'),
@@ -326,7 +330,8 @@ class GraphData {
     List<Goal>? goals,
     List<Proposal>? proposals,
     this.goalProposal,
-  })  : tasks = tasks ?? [],
+    List<GoalProposal>? laterGoals,
+  })  : laterGoals = laterGoals ?? [], tasks = tasks ?? [],
         edges = edges ?? [],
         goals = goals ?? [],
         proposals = proposals ?? [];
@@ -336,6 +341,15 @@ class GraphData {
   final List<Goal> goals;
   final List<Proposal> proposals;
   GoalProposal? goalProposal;
+  final List<GoalProposal> laterGoals;
+
+  /// 自動提案の並びに着手制限はない。旧版の見本の線も考慮する。
+  bool requiresCompletion(GraphEdge edge) =>
+      !isGoalRef(edge.from) && (edge.manual ||
+        (taskById(edge.from)?.isDummy == true && taskById(edge.to)?.isDummy == true));
+
+  Iterable<TaskNode> members(String goalId) => tasks.where(
+      (t) => t.goalId == goalId && t.status != TaskStatus.unplaced);
 
   TaskNode? taskById(String id) {
     for (final t in tasks) {
@@ -357,6 +371,7 @@ class GraphData {
         'goals': goals.map((e) => e.toJson()).toList(),
         'proposals': proposals.map((e) => e.toJson()).toList(),
         'goalProposal': goalProposal?.toJson(),
+        'laterGoals': laterGoals.map((g)=>g.toJson()).toList(),
       };
 
   factory GraphData.fromJson(Map<String, dynamic> j) {
@@ -368,6 +383,7 @@ class GraphData {
       tasks: list('tasks', TaskNode.fromJson),
       edges: list('edges', GraphEdge.fromJson),
       goals: list('goals', Goal.fromJson),
+      laterGoals: list('laterGoals',GoalProposal.fromJson),
       proposals: list('proposals', Proposal.fromJson),
       goalProposal: j['goalProposal'] == null
           ? null

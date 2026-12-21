@@ -277,7 +277,7 @@ void main() {
       expect(seen, contains(0.5));
     });
 
-    test('生成中のキャンセルがバックエンドへ届き、ルール提案になる', () async {
+    test('生成中のキャンセルがバックエンドへ届き、ルールにも進まない', () async {
       final valid = jsonEncode({
         'placements': [
           {
@@ -304,9 +304,8 @@ void main() {
       fake.generateGate!.complete(); // 生成が戻った形にして締める
       await future;
       expect(store.generating, isFalse);
-      // キャンセルされた生成は採用されず、ルールで並んでいる。
-      expect(store.pendingProposals, isNotEmpty);
-      expect(store.pendingProposals.every((p) => p.source == 'rule'), isTrue);
+      expect(store.pendingProposals, isEmpty);
+      expect(store.data.goalProposal, isNull);
     });
   });
 

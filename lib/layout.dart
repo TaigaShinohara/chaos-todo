@@ -236,7 +236,7 @@ Set<String> nextTaskIds(GraphData data, Set<String> scope, {DateTime? today}) {
   };
   final blocked = {
     for (final edge in data.edges)
-      if (unfinished.contains(edge.from)) edge.to,
+      if (unfinished.contains(edge.from) && data.requiresCompletion(edge)) edge.to,
   };
   return {
     for (final task in data.tasks)
