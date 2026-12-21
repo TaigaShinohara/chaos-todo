@@ -72,20 +72,22 @@ class _ProposalReview extends StatelessWidget {
   Widget build(BuildContext context) {
     final data = store.data;
     final proposals = store.pendingProposals.where((p) => ids.contains(p.taskId)).toList();
-    final first = proposals.first;
+    // 表示と個別確認を同じ順にする。保存順や作業の前提は変えない。
+    final today = store.today();
+    DateTime? futureDate(Proposal p) {
+      final date = data.taskById(p.taskId)!.dateHint;
+      return date != null && date.isAfter(today) ? date : null;
+    }
+
+    final later = proposals.where((p) => futureDate(p) != null).toList();
+    final current = proposals.where((p) => futureDate(p) == null).toList();
+    final first = current.isNotEmpty ? current.first : later.first;
     final task = data.taskById(first.taskId)!;
-    final groups = <String, List<String>>{};
-    for (final p in proposals) {
+    final groups = <(DateTime?, String?), List<String>>{};
+    for (final p in [...current, ...later]) {
       final node = data.taskById(p.taskId)!;
       final goal = data.goalById(p.goalId ?? node.goalId ?? '');
-      final title =
-          goal?.name ??
-          (p.after.isNotEmpty || p.before.isNotEmpty
-              ? '順番のヒントあり'
-              : node.dateHint == null
-              ? '自由な順番'
-              : '日付あり');
-      (groups[title] ??= []).add(node.text);
+      (groups[(futureDate(p), goal?.name)] ??= []).add(node.text);
     }
     void inspect() =>
         showProposalSheet(context, store, task, first, onFix: () => onFix(task.id));
@@ -112,10 +114,8 @@ class _ProposalReview extends StatelessWidget {
                     '仮置き ${ids.length}件',
                     style: const TextStyle(fontSize: 19, fontWeight: FontWeight.bold),
                   ),
-                  for (final pair in {
-                    for (final p in proposals) (p.source, p.aiUnavailable),
-                  })
-                    SourceLabel(source: pair.$1, aiUnavailable: pair.$2),
+                  for (final source in proposals.map((p) => p.source).toSet())
+                    SourceLabel(source: source),
                 ],
               ),
               const SizedBox(height: 8),
@@ -136,28 +136,13 @@ class _ProposalReview extends StatelessWidget {
                       Text(_placementSentence(store, task, first)),
                     ] else ...[
                       for (final g in groups.entries)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 6),
-                          child: Text(
-                            '${g.key} · ${g.value.length}件　${g.value.take(2).join("、")}${g.value.length > 2 ? " ほか" : ""}',
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                      Text(
-                        'まず「${task.text}」から',
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                      ),
+                        _GroupPreview(g.key.$1, g.key.$2, g.value),
                     ],
                   ],
                 ),
               ),
               if (proposals.any((p) => p.after.isNotEmpty || p.before.isNotEmpty))
-                const Text(
-                  '点線は順番のヒントです。どこからでも始められます。',
-                  style: TextStyle(fontSize: 14, color: kMuted),
-                ),
+                const Text('点線は順番のヒントです。', style: TextStyle(fontSize: 14, color: kMuted)),
               const SizedBox(height: 8),
               FilledButton(onPressed: inspect, child: Text(single ? '確認・置き直し' : 'ひとつずつ見る')),
               if (!single)
@@ -174,14 +159,43 @@ class _ProposalReview extends StatelessWidget {
                     ),
                   ],
                 ),
-              if (proposals.any((p) => p.aiUnavailable))
-                TextButton(
-                  onPressed: () => showAboutChaos(context, store),
-                  child: const Text('設定で準備する'),
-                ),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _GroupPreview extends StatelessWidget {
+  const _GroupPreview(this.date, this.goal, this.words);
+  final DateTime? date;
+  final String? goal;
+  final List<String> words;
+
+  @override
+  Widget build(BuildContext context) {
+    final day = date;
+    final when = day == null ? '今日の候補' : '${day.month}月${day.day}日から';
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            [when, ?goal, '${words.length}件'].join(' · '),
+            style: TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.bold,
+              color: day == null ? kAccent : kMuted,
+            ),
+          ),
+          Text(
+            '${words.take(2).join("、")}${words.length > 2 ? " ほか" : ""}',
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ],
       ),
     );
   }

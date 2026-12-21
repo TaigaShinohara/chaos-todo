@@ -200,4 +200,39 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(s.pendingProposals.single.taskId, pair.last.id);
   });
+
+  testWidgets('文字200%でも生成元を一度だけ示し、明日の予定より今日の候補を先に確認する', (t) async {
+    t.view.physicalSize = const Size(320, 700);
+    t.view.devicePixelRatio = 1;
+    addTearDown(t.view.reset);
+    t.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(t.platformDispatcher.clearTextScaleFactorTestValue);
+    final s = GraphStore(
+      clock: () => DateTime(2026, 12, 21),
+      aiAvailability: () async => AiAvailability.unavailable,
+    );
+    await s.load();
+    final pair = s.addBatch(['明日 粗大ごみを出す', '牛乳を買う']);
+    await s.organizeTasks(pair.map((t) => t.id).toSet());
+    await t.pumpWidget(ChaosTodoApp(store: s));
+    await t.pumpAndSettle();
+    await t.tap(find.text('道'));
+    await t.pumpAndSettle();
+    expect(find.textContaining('AIが使えなかった'), findsNothing);
+    expect(find.text('設定で準備する'), findsNothing);
+    final label = find.text('ルールで並べたよ');
+    expect(label, findsOneWidget);
+    expect(t.getRect(label).right, lessThanOrEqualTo(320));
+    expect(
+      t.getTopLeft(find.text('今日の候補 · 1件')).dy,
+      lessThan(t.getTopLeft(find.text('12月22日から · 1件')).dy),
+    );
+    final inspect = find.text('ひとつずつ見る');
+    await t.ensureVisible(inspect);
+    await t.pumpAndSettle();
+    await t.tap(inspect);
+    await t.pumpAndSettle();
+    expect(find.text('好きな順で始められます'), findsOneWidget);
+    expect(t.takeException(), isNull);
+  });
 }
