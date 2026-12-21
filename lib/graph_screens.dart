@@ -634,22 +634,15 @@ class _DashedCirclePainter extends CustomPainter {
 /// 提案の生成元を正直に・控えめに出す小さいラベル。
 /// AIでないものをAI生成とは言わない（source が 'ai' の時だけAIと言う）。
 class SourceLabel extends StatelessWidget {
-  const SourceLabel({super.key, required this.source, this.aiUnavailable = false});
+  const SourceLabel({super.key, required this.source});
 
   /// 'ai' | 'rule'
   final String source;
 
-  /// 端末AIがこの端末で使えないと分かっているか（ルール時の添え言に使う）。
-  final bool aiUnavailable;
-
   @override
   Widget build(BuildContext context) {
     final isAi = source == 'ai';
-    final text = isAi
-        ? '端末AIが並べたよ'
-        : aiUnavailable
-            ? 'ルールで並べたよ（この端末ではAIが使えなかった）'
-            : 'ルールで並べたよ';
+    final text = isAi ? '端末AIが並べたよ' : 'ルールで並べたよ';
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
       decoration: BoxDecoration(
@@ -665,7 +658,7 @@ class SourceLabel extends StatelessWidget {
             color: kMuted,
           ),
           const SizedBox(width: 4),
-          Text(text, style: const TextStyle(fontSize: 12, color: kMuted)),
+          Flexible(child: Text(text, style: const TextStyle(fontSize: 12, color: kMuted))),
         ],
       ),
     );
@@ -760,7 +753,6 @@ Future<String?> showTaskSheet(
                         source: source,
                         // 注記は「この配置が作られた時点」の記録で出す
                         // （軽-1。セッションの現在値で過去分まで塗り替えない）。
-                        aiUnavailable: task.placementAiUnavailable,
                       ),
               ),
             ],
@@ -834,7 +826,7 @@ class _PlacedByLabel extends StatelessWidget {
         children: [
           Icon(icon, size: 13, color: kMuted),
           const SizedBox(width: 4),
-          Text(text, style: const TextStyle(fontSize: 12, color: kMuted)),
+          Flexible(child: Text(text, style: const TextStyle(fontSize: 12, color: kMuted))),
         ],
       ),
     );
@@ -916,7 +908,6 @@ Future<void> showProposalSheet(
               alignment: Alignment.centerLeft,
               child: SourceLabel(
                 source: proposal.source,
-                aiUnavailable: proposal.aiUnavailable,
               ),
             ),
             const SizedBox(height: 16),
@@ -1215,15 +1206,6 @@ class _GraphScreenState extends State<GraphScreen> with SingleTickerProviderStat
               if (data.goalProposal != null && !editing)
                 _GoalNameKnot(store: store, proposal: data.goalProposal!),
               if (store.generating) _generatingRow(store.generationPhase),
-              if (!store.generating &&
-                  store.pendingProposals.any((p) => p.source == 'rule' && p.aiUnavailable))
-                const Padding(
-                  padding: EdgeInsets.fromLTRB(20, 0, 20, 4),
-                  child: Text(
-                    'この端末ではAIが使えなかったよ',
-                    style: TextStyle(fontSize: 13, color: kMuted),
-                  ),
-                ),
               if (!store.generating && ghostIds.isNotEmpty && !editing)
                 _ProposalReview(
                   store,
@@ -1920,7 +1902,6 @@ class _GoalNameKnot extends StatelessWidget {
                 alignment: Alignment.centerLeft,
                 child: SourceLabel(
                   source: proposal.source,
-                  aiUnavailable: proposal.aiUnavailable,
                 ),
               ),
               const SizedBox(height: 12),
@@ -2069,7 +2050,7 @@ class _GoalProposalCard extends StatelessWidget {
             Text(names.join('、'), style: const TextStyle(fontSize: 15, color: kInk)),
           ],
           const SizedBox(height: 8),
-          SourceLabel(source: proposal.source, aiUnavailable: proposal.aiUnavailable),
+          SourceLabel(source: proposal.source,),
           const SizedBox(height: 8),
           SizedBox(
             width: double.infinity,
